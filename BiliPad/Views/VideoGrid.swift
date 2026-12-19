@@ -54,6 +54,9 @@ struct VideoGrid: View {
         .scrollDismissesKeyboard(.interactively)
         .refreshable { if !local { await load(reset: true) } }
         .task { if !local && items.isEmpty { await load(reset: true) } }
+        .onChange(of: library.folderRevision) {
+            if case .folder = feed { Task { await load(reset: true) } }
+        }
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -61,7 +64,7 @@ struct VideoGrid: View {
             switch feed {
             case .bookmarks:
                 ContentUnavailableView("还没有本机收藏", systemImage: "bookmark",
-                    description: Text("点视频旁的更多按钮，或在播放页点收藏。"))
+                    description: Text("点视频旁的更多按钮，或点播放页顶部的书签。"))
             case .history:
                 ContentUnavailableView("暂无观看记录", systemImage: "clock",
                     description: Text("播放过的视频会出现在这里。"))

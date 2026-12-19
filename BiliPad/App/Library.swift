@@ -24,6 +24,7 @@ final class Library {
     private(set) var bookmarks: [Video] = []
     var account: Creator?
     var showingAccount = false
+    var folderRevision = 0
     var issue: String?
     private let storage: UserDefaults
 

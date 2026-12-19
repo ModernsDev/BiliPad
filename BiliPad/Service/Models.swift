@@ -7,6 +7,7 @@ enum BiliError: LocalizedError {
     case restricted
     case login
     case expiredQR
+    case renewLogin
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,7 @@ enum BiliError: LocalizedError {
         case .malformed: "无法读取哔哩哔哩返回的数据。"
         case .restricted: "此视频当前没有可用的音视频流。"
         case .login: "请重新扫码登录。"
+        case .renewLogin: "请重新扫码以开启点赞、投币和收藏。"
         case .expiredQR: "二维码已过期，请刷新。"
         }
     }
@@ -29,6 +31,7 @@ struct JSON {
     var string: String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }
     var int: Int { (value as? NSNumber)?.intValue ?? Int(string) ?? 0 }
     var bool: Bool { value as? Bool ?? false }
+    var flag: Bool? { ["0": false, "1": true][string] }
     var exists: Bool { value != nil && !(value is NSNull) }
 
     var url: URL? {
@@ -40,14 +43,18 @@ struct JSON {
     }
 
     func checkedData() throws -> JSON {
-        guard self["code"].exists else { throw BiliError.malformed }
-        switch self["code"].int {
+        guard let code = Int(self["code"].string) else { throw BiliError.malformed }
+        switch code {
         case 0:
             guard !self["data"]["v_voucher"].exists else {
                 throw BiliError.response("哔哩哔哩要求验证，请稍后重试或在官网查看。")
             }
             return self["data"]
         case -101: throw BiliError.login
+        case -111: throw BiliError.renewLogin
+        case -104: throw BiliError.response("硬币余额不足。")
+        case 34002: throw BiliError.response("不能给自己的视频投币。")
+        case 34005: throw BiliError.response("这个视频已投满。")
         case -352, -412: throw BiliError.http(412)
         case let code:
             throw BiliError.response("\(self["message"].string)（\(code)）")
@@ -125,6 +132,7 @@ struct VideoInfo {
     let aid: Int
     let description: String
     let parts: [Part]
+    let coinLimit: Int
     let comments: Int
     let likes: Int
 
@@ -133,6 +141,7 @@ struct VideoInfo {
         self.video = video
         aid = json["aid"].int
         description = json["desc"].string
+        coinLimit = json["copyright"].int == 2 ? 1 : 2
         likes = json["stat"]["like"].int
         comments = json["stat"]["reply"].int
         var list = json["pages"].items.compactMap { p -> Part? in
@@ -208,6 +217,7 @@ struct VideoPage {
 struct Folder: Identifiable {
     let id: Int
     let name: String
+    let containsVideo: Bool
 }
 
 extension Array where Element: Identifiable {

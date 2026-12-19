@@ -13,6 +13,22 @@ enum LoginStatus {
 struct Login: Codable {
     let session: String
     let creator: Creator
+    let csrf: String?
+
+    static func credentials(_ response: HTTPURLResponse) throws -> (session: String, csrf: String) {
+        guard let url = response.url else { throw BiliError.malformed }
+        let fields = response.allHeaderFields.reduce(into: [String: String]()) { result, field in
+            result[String(describing: field.key)] = String(describing: field.value)
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+        guard let session = cookies.first(where: { $0.name == "SESSDATA" })?.value, !session.isEmpty else {
+            throw BiliError.login
+        }
+        guard let csrf = cookies.first(where: { $0.name == "bili_jct" })?.value, !csrf.isEmpty else {
+            throw BiliError.renewLogin
+        }
+        return (session, csrf)
+    }
 
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,

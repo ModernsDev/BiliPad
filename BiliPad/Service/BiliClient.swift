@@ -18,7 +18,7 @@ struct ClientHeaders {
 private final class SameHost: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        let allowed = request.url?.scheme == "https" && task.originalRequest?.url?.host == request.url?.host
+        let allowed = task.originalRequest?.httpMethod == "GET" && request.url?.scheme == "https" && task.originalRequest?.url?.host == request.url?.host
         completionHandler(allowed ? request : nil)
     }
 }
@@ -28,6 +28,7 @@ actor BiliClient {
     private var signing: (WebQuery, Date)?
     private var login: Login?
     private let onExpiry: @MainActor @Sendable () -> Void
+    private var submitting = Set<Int>()
     private var homeIndex = 0
     private var lastHome = [Int]()
     private var homeHour = Date.distantPast
@@ -47,7 +48,7 @@ actor BiliClient {
         do {
             let user = try await validate(session: stored.session, expected: stored.creator.id)
             try Task.checkCancellation()
-            login = Login(session: stored.session, creator: user)
+            login = Login(session: stored.session, creator: user, csrf: stored.csrf)
             return user
         } catch BiliError.login {
             try signOut()
@@ -82,7 +83,7 @@ actor BiliClient {
     }
 
     private func fetch(_ path: String, query: String = "", cookie: String = "",
-                       passport: Bool = false) async throws -> (JSON, HTTPURLResponse) {
+                       passport: Bool = false, form: String? = nil) async throws -> (JSON, HTTPURLResponse) {
         let host = passport ? "passport.bilibili.com" : "api.bilibili.com"
         guard let url = URL(string: "https://\(host)\(path)" + (query.isEmpty ? "" : "?" + query)) else {
             throw BiliError.malformed
@@ -93,6 +94,12 @@ actor BiliClient {
         request.setValue(passport ? "https://passport.bilibili.com/login" : site + "/", forHTTPHeaderField: "Referer")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         if !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let form {
+            request.httpMethod = "POST"
+            request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(form.utf8)
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw BiliError.malformed }
         guard http.statusCode == 200 else { throw BiliError.http(http.statusCode) }
@@ -110,7 +117,7 @@ actor BiliClient {
         return ids
     }
 
-    private func get(_ path: String, _ params: [String: String], signed: Bool = false) async throws -> JSON {
+    private func request(_ path: String, _ params: [String: String], signed: Bool = false, post: Bool = false) async throws -> JSON {
         guard let active = login else { throw BiliError.login }
         do {
             if signed && (signing?.1 ?? .distantPast) < Date() {
@@ -118,15 +125,23 @@ actor BiliClient {
             }
             let ids = try await deviceIDs()
             guard login?.session == active.session else { throw CancellationError() }
-            let cookie = ids + "; DedeUserID=\(active.creator.id); SESSDATA=" + active.session
+            var cookie = ids + "; DedeUserID=\(active.creator.id); SESSDATA=" + active.session
             let query: String
-            if signed {
+            var form: String?
+            if post {
+                guard let csrf = active.csrf, !csrf.isEmpty else { throw BiliError.renewLogin }
+                cookie += "; bili_jct=" + csrf
+                var fields = params
+                fields["csrf"] = csrf
+                form = WebQuery.encode(fields)
+                query = ""
+            } else if signed {
                 guard let signer = signing?.0 else { throw BiliError.malformed }
                 query = signer.signed(params)
             } else {
                 query = WebQuery.encode(params)
             }
-            let result = try await fetch(path, query: query, cookie: cookie).0
+            let result = try await fetch(path, query: query, cookie: cookie, form: form).0
             try Task.checkCancellation()
             guard login?.session == active.session else { throw CancellationError() }
             if result["code"].int == -403 { signing = nil }
@@ -158,7 +173,7 @@ actor BiliClient {
             if !lastHome.isEmpty {
                 params["last_showlist"] = lastHome.map { "av_\($0)" }.joined(separator: ",")
             }
-            let data = try await get("/x/web-interface/wbi/index/top/feed/rcmd", params, signed: true)
+            let data = try await request("/x/web-interface/wbi/index/top/feed/rcmd", params, signed: true)
             guard account == login?.creator.id else { throw CancellationError() }
             if data["mid"].exists, data["mid"].int != account {
                 throw BiliError.response("推荐流未匹配当前账号，请刷新或重新扫码登录。")
@@ -167,11 +182,11 @@ actor BiliClient {
             lastHome = rows.map { $0["id"].int }.filter { $0 > 0 }
             more = !rows.isEmpty
         case .popular:
-            let data = try await get("/x/web-interface/popular", ["pn": String(page), "ps": "20"])
+            let data = try await request("/x/web-interface/popular", ["pn": String(page), "ps": "20"])
             rows = data["list"].items
             more = !data["no_more"].bool
         case .search(let keyword):
-            let data = try await get("/x/web-interface/wbi/search/type", [
+            let data = try await request("/x/web-interface/wbi/search/type", [
                 "keyword": keyword, "search_type": "video", "page": String(page), "page_size": "20"
             ], signed: true)
             rows = data["result"].items
@@ -179,7 +194,7 @@ actor BiliClient {
         case .following:
             var params = ["type": "video", "timezone_offset": "-480", "platform": "web"]
             if let cursor { params["offset"] = cursor }
-            let data = try await get("/x/polymer/web-dynamic/v1/feed/all", params)
+            let data = try await request("/x/polymer/web-dynamic/v1/feed/all", params)
             let videos = data["items"].items.compactMap { item -> Video? in
                 let modules = item["modules"]
                 return Video(modules["module_dynamic"]["major"]["archive"], author: modules["module_author"])
@@ -187,14 +202,14 @@ actor BiliClient {
             let offset = data["offset"].string
             return VideoPage(videos: videos.unique(), next: data["has_more"].bool && !offset.isEmpty && offset != cursor ? offset : nil)
         case .folder(let id):
-            let data = try await get("/x/v3/fav/resource/list", [
+            let data = try await request("/x/v3/fav/resource/list", [
                 "media_id": String(id), "pn": String(page), "ps": "20", "order": "mtime", "platform": "web"
             ])
             rows = data["medias"].items
             more = data["has_more"].bool
         case .cloudHistory:
             let pair = cursor?.split(separator: ",").map(String.init) ?? []
-            let data = try await get("/x/web-interface/history/cursor", [
+            let data = try await request("/x/web-interface/history/cursor", [
                 "type": "archive", "ps": "20", "max": pair.first ?? "0", "view_at": pair.last ?? "0"
             ])
             let videos = data["list"].items.compactMap { item -> Video? in
@@ -212,30 +227,50 @@ actor BiliClient {
         return VideoPage(videos: videos, next: more && !videos.isEmpty ? next : nil)
     }
 
-    func folders() async throws -> [Folder] {
+    var canInteract: Bool { login?.csrf?.isEmpty == false }
+
+    func relation(_ aid: Int) async throws -> VideoRelation {
+        try await VideoRelation(request("/x/web-interface/archive/relation", ["aid": String(aid)]))
+    }
+
+    func submit(_ action: VideoAction, aid: Int, current: VideoRelation) async throws -> VideoRelation {
+        guard submitting.insert(aid).inserted else { throw BiliError.response("正在提交，请稍候。") }
+        defer { submitting.remove(aid) }
+        let data = try await request(action.path, action.parameters(aid: aid), post: true)
+        var updated = current
+        try updated.apply(action, response: data)
+        return updated
+    }
+
+    func folders(for aid: Int? = nil) async throws -> [Folder] {
         guard let id = login?.creator.id else { throw BiliError.login }
-        let data = try await get("/x/v3/fav/folder/created/list-all", ["up_mid": String(id), "type": "2"])
-        return data["list"].items.map { Folder(id: $0["id"].int, name: $0["title"].string) }
+        var params = ["up_mid": String(id), "type": "2"]
+        if let aid { params["rid"] = String(aid) }
+        let data = try await request("/x/v3/fav/folder/created/list-all", params)
+        return try data["list"].items.map { item in
+            guard item["id"].int > 0, aid == nil || item["fav_state"].flag != nil else { throw BiliError.malformed }
+            return Folder(id: item["id"].int, name: item["title"].string, containsVideo: item["fav_state"].flag == true)
+        }
     }
 
     func detail(_ id: String) async throws -> VideoInfo {
-        try await VideoInfo(get("/x/web-interface/view", ["bvid": id]))
+        try await VideoInfo(request("/x/web-interface/view", ["bvid": id]))
     }
 
     func related(_ id: String) async throws -> [Video] {
-        try await get("/x/web-interface/archive/related", ["bvid": id, "ps": "24", "pn": "1"])
+        try await request("/x/web-interface/archive/related", ["bvid": id, "ps": "24", "pn": "1"])
             .items.compactMap { Video($0) }.filter { $0.id != id }.unique()
     }
 
     func comments(_ aid: Int, latest: Bool) async throws -> [Reply] {
-        let data = try await get("/x/v2/reply/main", [
+        let data = try await request("/x/v2/reply/main", [
             "oid": String(aid), "type": "1", "mode": latest ? "2" : "3", "plat": "1", "pagination_str": #"{"offset":""}"#
         ])
         return (data["top_replies"].items + data["replies"].items).compactMap(Reply.init).unique()
     }
 
     func dash(_ id: String, cid: Int) async throws -> DASH? {
-        let data = try await get("/x/player/wbi/playurl", [
+        let data = try await request("/x/player/wbi/playurl", [
             "bvid": id, "cid": String(cid), "qn": "127", "fnval": "4048", "fnver": "0",
             "platform": "pc", "fourk": "1", "high_quality": "1", "web_location": "1315873"
         ], signed: true)
@@ -243,7 +278,7 @@ actor BiliClient {
     }
 
     func stream(_ id: String, cid: Int, quality: Int) async throws -> Stream {
-        let data = try await get("/x/player/playurl", [
+        let data = try await request("/x/player/playurl", [
             "bvid": id, "cid": String(cid), "qn": String(quality), "fnval": "1", "platform": "html5"
         ])
         return try Stream(data)
@@ -265,14 +300,9 @@ actor BiliClient {
         case 86090: return .scanned
         case 86038: throw BiliError.expiredQR
         case 0:
-            guard let url = response.url else { throw BiliError.malformed }
-            let fields = response.allHeaderFields.reduce(into: [String: String]()) { result, field in
-                result[String(describing: field.key)] = String(describing: field.value)
-            }
-            guard let token = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
-                .first(where: { $0.name == "SESSDATA" })?.value, !token.isEmpty else { throw BiliError.login }
+            let (token, csrf) = try Login.credentials(response)
             let account = try await validate(session: token)
-            let new = Login(session: token, creator: account)
+            let new = Login(session: token, creator: account, csrf: csrf)
             try Task.checkCancellation()
             try new.save()
             login = new

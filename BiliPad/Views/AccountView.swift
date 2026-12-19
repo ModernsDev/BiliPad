@@ -2,6 +2,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct AccountView: View {
+    var renewing = false
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var qr: UIImage?
@@ -14,7 +15,7 @@ struct AccountView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    if let account = library.account {
+                    if let account = library.account, !renewing {
                         Avatar(url: account.avatar, name: account.name, size: 90)
                         Text(account.name).font(.title2.bold())
                         Text("退出后将清除这台 iPad 上的登录信息。本机收藏和历史记录会保留。")
@@ -37,8 +38,9 @@ struct AccountView: View {
                     } else {
                         VStack(spacing: 10) {
                             Image("BiliTV").resizable().scaledToFit().frame(width: 42, height: 42).foregroundStyle(Color.biliPink)
-                            Text("登录 BiliPad").font(.title.bold())
-                            Text("登录哔哩哔哩后，查看个性化推荐和会员画质").foregroundStyle(.secondary)
+                            Text(renewing ? "扫码开启互动" : "登录 BiliPad").font(.title.bold())
+                            Text(renewing ? "请重新扫码一次，开启点赞、投币和收藏。扫码后不会自动提交，请再点一次想做的操作。" : "登录哔哩哔哩后，查看个性化推荐和会员画质")
+                                .foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         if let issue {
                             ProblemView(message: issue) { refresh += 1 }
@@ -69,7 +71,7 @@ struct AccountView: View {
         }
         .presentationDetents([.height(560), .large])
         .task(id: refresh) {
-            guard library.account == nil else { return }
+            guard renewing || library.account == nil else { return }
             await scan()
         }
     }
@@ -93,6 +95,7 @@ struct AccountView: View {
                 case .scanned: status = "已扫码，请在手机上确认"
                 case .authenticated(let account):
                     library.account = account
+                    if renewing { dismiss() }
                     return
                 }
             }

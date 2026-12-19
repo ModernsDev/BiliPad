@@ -21,7 +21,7 @@ struct WatchView: View {
     @State private var loadingRelated = true
     @State private var relatedIssue: String?
     @State private var comments: [Reply] = []
-    @State private var loadingComments = true
+    @State private var loadedComments: CommentsKey?
     @State private var commentIssue: String?
     @State private var latest = false
     @State private var attempt = 0
@@ -51,7 +51,7 @@ struct WatchView: View {
                         if !fullscreen {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 14) {
-                                    summary
+                                    summary(width: width)
                                     if wide {
                                         commentsList
                                     } else {
@@ -87,7 +87,6 @@ struct WatchView: View {
         .task(id: attempt) { await playback.start(destination, library: library) }
         .task { await playback.observe() }
         .task(id: relatedAttempt) { await loadRelated() }
-        .task(id: CommentsKey(aid: playback.info?.aid, latest: latest, attempt: commentsAttempt)) { await loadComments() }
         .onChange(of: scenePhase) { if scenePhase == .background { playback.pause() } }
         .onDisappear { playback.stop() }
     }
@@ -103,6 +102,13 @@ struct WatchView: View {
             Button(action: home) { Brand() }
             Spacer()
             if let video {
+                let saved = library.isSaved(video)
+                Button { library.toggle(video) } label: {
+                    Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(saved ? Color.biliPink : Color.primary)
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel(saved ? "取消本机收藏" : "加入本机收藏")
                 ShareLink(item: video.link) {
                     Image(systemName: "square.and.arrow.up").font(.system(size: 19, weight: .medium))
                         .frame(width: 44, height: 44)
@@ -118,7 +124,7 @@ struct WatchView: View {
         .padding(.horizontal, 14)
     }
 
-    @ViewBuilder private var summary: some View {
+    @ViewBuilder private func summary(width: CGFloat) -> some View {
         if let video {
             VStack(alignment: .leading, spacing: 10) {
                 Button { detailsExpanded.toggle() } label: {
@@ -131,28 +137,19 @@ struct WatchView: View {
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(6)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                HStack(spacing: 10) {
-                    Avatar(url: video.creator.avatar, name: video.creator.name, size: 38)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(video.creator.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(video.metadata).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    if let count = playback.info?.likes, count > 0 {
-                        ViewThatFits {
-                            Label(count.compactCount, systemImage: "hand.thumbsup").font(.subheadline)
-                            EmptyView()
+                let layout = width >= 570 ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                layout {
+                    HStack(spacing: 10) {
+                        Avatar(url: video.creator.avatar, name: video.creator.name, size: 38)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(video.creator.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(video.metadata).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        .foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if let info = playback.info {
+                        VideoActions(info: info)
+                            .fixedSize(horizontal: width >= 450, vertical: false)
                     }
-                    let saved = library.isSaved(video)
-                    Button { library.toggle(video) } label: {
-                        Label(saved ? "已收藏" : "收藏", systemImage: saved ? "bookmark.fill" : "bookmark")
-                            .font(.subheadline.weight(.semibold)).lineLimit(1)
-                            .padding(.horizontal, 16).frame(height: 37)
-                            .foregroundStyle(saved ? Color.biliPink : Color.primary)
-                            .background(Color.muted, in: Capsule())
-                    }.buttonStyle(.plain).accessibilityLabel(saved ? "取消本机收藏" : "加入本机收藏")
                 }.frame(minHeight: 44)
                 if detailsExpanded, let info = playback.info, !info.description.isEmpty {
                     Text(info.description).lineSpacing(4).font(.subheadline)
@@ -237,7 +234,8 @@ struct WatchView: View {
     }
 
     private var commentsList: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let key = CommentsKey(aid: playback.info?.aid, latest: latest, attempt: commentsAttempt)
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("评论").font(.headline)
                 if let count = playback.info?.comments { Text(count.compactCount).font(.subheadline).foregroundStyle(.secondary) }
@@ -251,7 +249,7 @@ struct WatchView: View {
             }
             if let commentIssue {
                 ProblemView(message: commentIssue) { commentsAttempt += 1 }
-            } else if loadingComments {
+            } else if loadedComments != key {
                 ProgressView().frame(maxWidth: .infinity)
             } else if comments.isEmpty {
                 Text("暂无可显示的评论").font(.subheadline).foregroundStyle(.secondary)
@@ -276,6 +274,7 @@ struct WatchView: View {
                 }
             }
         }
+        .task(id: key) { await loadComments(key) }
     }
 
     private struct CommentsKey: Equatable {
@@ -284,19 +283,19 @@ struct WatchView: View {
         let attempt: Int
     }
 
-    private func loadComments() async {
-        guard let aid = playback.info?.aid else { return }
+    private func loadComments(_ key: CommentsKey) async {
+        guard let aid = key.aid else { return }
         commentIssue = nil
-        loadingComments = true
+        guard loadedComments != key else { return }
         do {
-            let result = try await library.client.comments(aid, latest: latest)
+            let result = try await library.client.comments(aid, latest: key.latest)
             try Task.checkCancellation()
             comments = result
+            loadedComments = key
         } catch {
             if Task.isCancelled { return }
             commentIssue = error.localizedDescription
         }
-        loadingComments = false
     }
 
     private func loadRelated() async {
