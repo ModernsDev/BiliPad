@@ -1,0 +1,241 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		F6F4DA8D93E88A08220E03B7 /* Project */ = {
+			isa = PBXProject;
+			attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2730;};
+			buildConfigurationList = BEE9959A6BB2FF900BA78F29;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", en, Base);
+			mainGroup = E96857C58F716104CAEAD648;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = FE0A091FDBFB3E9C31B7A1BD;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (10BEF86D85571C2A241157C4, AFCBB05CDDE8AA835F7B9B5E, );
+		};
+		BFD315016DE16320F7E2120C /* ProjectDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 2;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 6.0;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+			};
+		};
+		1D8C0C6B1D22EA8C7669B263 /* ProjectRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 2;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 6.0;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+		};
+		BEE9959A6BB2FF900BA78F29 /* ProjectList */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BFD315016DE16320F7E2120C, 1D8C0C6B1D22EA8C7669B263, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E96857C58F716104CAEAD648 /* Root */ = {
+			isa = PBXGroup;
+			children = (5DCE28036692A75E8A2493EF, 305912861225CC47E14E6D33, 8851142DA56FD885CE668A16, FE0A091FDBFB3E9C31B7A1BD, );
+			sourceTree = "<group>";
+		};
+		FE0A091FDBFB3E9C31B7A1BD /* Products */ = {
+			isa = PBXGroup;
+			name = Products;
+			children = (ECBB3C38E7C0DD32F2065C0C, 184355538216D270073767B0, );
+			sourceTree = "<group>";
+		};
+		8851142DA56FD885CE668A16 /* Config */ = {
+			isa = PBXGroup;
+			path = Config;
+			children = (E9472E50F364EB2920FC3EC9, 7B594B6DB375E1BF3F23CDD6, );
+			sourceTree = "<group>";
+		};
+		E9472E50F364EB2920FC3EC9 /* App.xcconfig */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			path = App.xcconfig;
+			sourceTree = "<group>";
+		};
+		7B594B6DB375E1BF3F23CDD6 /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		5DCE28036692A75E8A2493EF /* BiliPadSources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = BiliPad;
+			sourceTree = "<group>";
+		};
+		ECBB3C38E7C0DD32F2065C0C /* BiliPad.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = BiliPad.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		D2689207FFCCD27F4A89D111 /* BiliPadSourcesPhase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		201371FF110A405B88BD8B1B /* BiliPadFrameworksPhase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA8E9922E0F6CBBA34D1969F /* BiliPadResourcesPhase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		10BEF86D85571C2A241157C4 /* BiliPad */ = {
+			isa = PBXNativeTarget;
+			name = BiliPad;
+			productName = BiliPad;
+			productType = "com.apple.product-type.application";
+			productReference = ECBB3C38E7C0DD32F2065C0C;
+			fileSystemSynchronizedGroups = (5DCE28036692A75E8A2493EF, );
+			buildConfigurationList = B037B0B2249F420B231CE66B;
+			buildPhases = (D2689207FFCCD27F4A89D111, 201371FF110A405B88BD8B1B, EA8E9922E0F6CBBA34D1969F, );
+			buildRules = ();
+			dependencies = ();
+		};
+		305912861225CC47E14E6D33 /* BiliPadTestsSources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		184355538216D270073767B0 /* BiliPadTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = BiliPadTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		65FA37BF0586E694C317DDF5 /* BiliPadTestsSourcesPhase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		35EA1488EE9C59A10B94CADE /* BiliPadTestsFrameworksPhase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		138242430CB0839476C84613 /* BiliPadTestsResourcesPhase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AFCBB05CDDE8AA835F7B9B5E /* BiliPadTests */ = {
+			isa = PBXNativeTarget;
+			name = BiliPadTests;
+			productName = BiliPadTests;
+			productType = "com.apple.product-type.bundle.unit-test";
+			productReference = 184355538216D270073767B0;
+			fileSystemSynchronizedGroups = (305912861225CC47E14E6D33, );
+			buildConfigurationList = 920266582921F88C9B6D4E93;
+			buildPhases = (65FA37BF0586E694C317DDF5, 35EA1488EE9C59A10B94CADE, 138242430CB0839476C84613, );
+			buildRules = ();
+			dependencies = (3960EC4CA5FB5E5D8CDB2CC1, );
+		};
+		D1CEA344353E26BA6F1565ED /* Proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7;
+			proxyType = 1;
+			remoteGlobalIDString = 10BEF86D85571C2A241157C4;
+			remoteInfo = BiliPad;
+		};
+		3960EC4CA5FB5E5D8CDB2CC1 /* Host */ = {
+			isa = PBXTargetDependency;
+			target = 10BEF86D85571C2A241157C4;
+			targetProxy = D1CEA344353E26BA6F1565ED;
+		};
+		2408B6FDF42435FB07C24D71 /* BiliPadDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+			};
+			baseConfigurationReference = E9472E50F364EB2920FC3EC9;
+		};
+		123F2DD44D4F78732F9D37F6 /* BiliPadRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+			};
+			baseConfigurationReference = E9472E50F364EB2920FC3EC9;
+		};
+		B037B0B2249F420B231CE66B /* BiliPadList */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (2408B6FDF42435FB07C24D71, 123F2DD44D4F78732F9D37F6, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EB1F0007B5915D6872C14C52 /* BiliPadTestsDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.hechuan.BiliPadTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BiliPad.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BiliPad";
+			};
+		};
+		412277089AB16272654BAA09 /* BiliPadTestsRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.hechuan.BiliPadTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BiliPad.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BiliPad";
+			};
+		};
+		920266582921F88C9B6D4E93 /* BiliPadTestsList */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (EB1F0007B5915D6872C14C52, 412277089AB16272654BAA09, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = F6F4DA8D93E88A08220E03B7;
+}
