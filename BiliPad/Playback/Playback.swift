@@ -17,6 +17,12 @@ final class Playback {
     private(set) var issue: String?
     private(set) var loading = true
     private(set) var hasFrame = false
+    private(set) var sponsorEnabled = UserDefaults.standard.object(forKey: "skipSponsors") as? Bool ?? true
+    private(set) var sponsors = SponsorTimeline()
+    private(set) var sponsorError: String?
+    private(set) var skipNotice: SponsorTimeline.Skip?
+    private var sponsorData: SponsorBlock?
+    private var sponsorTask: Task<Void, Never>?
     private var library: Library?
     private var source: Stream?
     private var backupIndex = 0
@@ -41,9 +47,54 @@ final class Playback {
             } ?? details.parts[0]
             let time = previous?.cid == selected.id ? (previous?.resumeAt ?? 0) : 0
             load(selected, qn: 80, resume: time)
+            loadSponsors()
         } catch {
             if !Task.isCancelled { fail(error) }
         }
+    }
+
+    var sponsorStatus: String {
+        if !sponsorEnabled { return "已关闭" }
+        if let sponsorError { return sponsorError }
+        if sponsorData == nil { return "正在查询赞助片段" }
+        return sponsors.ranges.isEmpty ? "本集暂无赞助标记" : "本集标记了 \(sponsors.ranges.count) 段赞助"
+    }
+
+    func setSponsorEnabled(_ enabled: Bool) {
+        sponsorEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "skipSponsors")
+        loadSponsors()
+    }
+
+    func loadSponsors() {
+        sponsorTask?.cancel()
+        sponsorData = nil
+        sponsorError = nil
+        sponsors = SponsorTimeline()
+        skipNotice = nil
+        guard sponsorEnabled, let bvid = info?.video.id else { return }
+        sponsorTask = Task {
+            do {
+                let data = try await SponsorBlock.load(bvid)
+                try Task.checkCancellation()
+                sponsorData = data
+                if let part { sponsors = SponsorTimeline(data.ranges(for: part)) }
+            } catch {
+                if !Task.isCancelled { sponsorError = "赞助标记加载失败 · \(error.localizedDescription)" }
+            }
+        }
+    }
+
+    func undoSkip() {
+        guard let skipNotice else { return }
+        let resume = ended
+        sponsors.allow(skipNotice)
+        move(to: skipNotice.from)
+        if resume { toggle() }
+    }
+
+    func dismissSkip() {
+        skipNotice = nil
     }
 
     func choose(_ next: Part) {
@@ -70,6 +121,10 @@ final class Playback {
         player.replaceCurrentItem(with: nil)
         source = nil
         isSeeking = false
+        if part != selected {
+            sponsors = SponsorTimeline(sponsorData?.ranges(for: selected) ?? [])
+        }
+        skipNotice = nil
         part = selected
         elapsed = resume
         duration = Double(selected.duration)
@@ -118,6 +173,8 @@ final class Playback {
         if item.status == .failed || player.status == .failed {
             if let source, source.urls.indices.contains(backupIndex + 1) {
                 backupIndex += 1
+                generation += 1
+                isSeeking = false
                 pendingSeek = elapsed
                 loading = true
                 attach(source.urls[backupIndex])
@@ -141,6 +198,10 @@ final class Playback {
         playing = player.timeControlStatus == .playing
         waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if time > 0 { hasFrame = true }
+        if playing && !sponsors.ranges.isEmpty, let skip = sponsors.skip(at: time, duration: duration) {
+            seek(to: skip.to, skip: skip)
+            return
+        }
         if wantsPlay && !playing && !waiting && time > 0 && duration > 0 && time >= duration - 0.25 {
             ended = true
             wantsPlay = false
@@ -153,18 +214,25 @@ final class Playback {
     private var isSeeking = false
 
     func move(to seconds: Double) {
+        seek(to: seconds, skip: nil)
+    }
+
+    private func seek(to seconds: Double, skip: SponsorTimeline.Skip?) {
         guard seconds.isFinite, duration > 0 else { return }
+        skipNotice = nil
         let target = min(max(0, seconds), duration)
         elapsed = target
         ended = false
         generation += 1
         let sequence = generation
         isSeeking = true
-        let tolerance = CMTime(seconds: 0.15, preferredTimescale: 600)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+        let tolerance = skip == nil ? CMTime(seconds: 0.15, preferredTimescale: 600) : CMTime.zero
+        let destination = CMTime(seconds: target, preferredTimescale: 60_000)
+        player.seek(to: destination, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
             Task { @MainActor in
                 guard let self, self.generation == sequence else { return }
                 self.isSeeking = false
+                if finished, self.sponsorEnabled, let skip { self.skipNotice = skip }
             }
         }
     }
@@ -210,6 +278,8 @@ final class Playback {
     func stop() {
         sourceTask?.cancel()
         sourceTask = nil
+        sponsorTask?.cancel()
+        sponsorTask = nil
         generation += 1
         pause()
         player.replaceCurrentItem(with: nil)

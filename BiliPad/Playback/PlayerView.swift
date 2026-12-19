@@ -57,6 +57,9 @@ struct PlayerView: View {
                     .frame(maxWidth: .infinity, alignment: jumpHint < 0 ? .leading : .trailing)
                     .padding(50).allowsHitTesting(false)
             }
+            if let skip = playback.skipNotice, playback.issue == nil {
+                skipFeedback(skip)
+            }
             if fullscreen && (visible || playback.issue != nil || playback.loading || playback.ended) {
                 Button { fullscreen = false } label: { icon("chevron.down") }
                     .accessibilityLabel("收起全屏")
@@ -88,6 +91,56 @@ struct PlayerView: View {
         }
     }
 
+    private var sponsorMenu: some View {
+        Menu {
+            Toggle("自动跳过赞助片段", isOn: Binding(
+                get: { playback.sponsorEnabled },
+                set: { playback.setSponsorEnabled($0); scheduleHide() }
+            ))
+            Text(playback.sponsorStatus)
+            if playback.sponsorError != nil {
+                Button("重新加载", systemImage: "arrow.clockwise") { playback.loadSponsors() }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: playback.sponsorError == nil ? "forward.end.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(playback.sponsorEnabled ? playback.sponsorError == nil ? .mint : .orange : .white)
+                Text(playback.sponsorEnabled ? "自动跳过" : "跳过已关")
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(.black.opacity(0.58), in: Capsule())
+            .frame(minHeight: 44)
+        }
+        .accessibilityLabel("SponsorBlock")
+        .accessibilityValue(playback.sponsorStatus)
+    }
+
+    private func skipFeedback(_ skip: SponsorTimeline.Skip) -> some View {
+        let seconds = max(1, Int((skip.to - skip.from).rounded()))
+        return Button {
+            playback.undoSkip()
+            scheduleHide()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "forward.end.fill").foregroundStyle(.mint)
+                Text("已跳过赞助 · \(seconds) 秒").monospacedDigit()
+                Text("撤销").foregroundStyle(.mint).bold()
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 16).frame(minHeight: 44)
+            .background(.black.opacity(0.78), in: Capsule())
+        }
+        .accessibilityLabel("已跳过 \(seconds) 秒赞助，撤销")
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .padding(.leading, fullscreen ? 28 : 14)
+        .padding(.bottom, (visible || playback.ended || voiceOver ? 72 : 14) + (fullscreen ? 22 : 0))
+        .task(id: skip) {
+            do { try await Task.sleep(for: .seconds(voiceOver ? 10 : 5)) } catch { return }
+            if playback.skipNotice == skip { playback.dismissSkip() }
+        }
+    }
+
     private var chrome: some View {
         GeometryReader { proxy in
             let compact = proxy.size.width < 590
@@ -116,6 +169,7 @@ struct PlayerView: View {
                     HStack(spacing: 10) {
                         Spacer()
                         if let bulletError { Text(bulletError).font(.caption) }
+                        sponsorMenu
                         Button {
                             showDanmaku.toggle()
                             scheduleHide()
@@ -181,6 +235,15 @@ struct PlayerView: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.48)).frame(height: 4)
                 Capsule().fill(Color.biliPink).frame(width: progress * width, height: 4)
+                if playback.duration > 0 {
+                    ForEach(playback.sponsors.ranges, id: \.self) { range in
+                        let start = range.lowerBound / playback.duration
+                        let end = min(1, range.upperBound / playback.duration)
+                        Capsule().fill(.mint)
+                            .frame(width: max(2, (end - start) * width), height: 5)
+                            .offset(x: start * width)
+                    }
+                }
                 Circle().fill(Color.biliPink).frame(width: 13, height: 13).offset(x: progress * width - 6.5)
             }
             .frame(height: 24)
@@ -197,10 +260,12 @@ struct PlayerView: View {
                 })
         }
         .frame(height: 24)
-        .accessibilityElement()
-        .accessibilityLabel("播放进度")
-        .accessibilityValue(Int(playback.elapsed).clock)
-        .accessibilityAdjustableAction { direction in jump(direction == .increment ? 10 : -10) }
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { playback.elapsed }, set: { playback.move(to: $0) }),
+                   in: 0...max(1, playback.duration), step: 10)
+                .accessibilityLabel("播放进度")
+                .accessibilityValue(Int(playback.elapsed).clock)
+        }
     }
 
     private func icon(_ name: String, _ size: CGFloat = 20) -> some View {
