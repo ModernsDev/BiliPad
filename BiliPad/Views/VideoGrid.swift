@@ -35,7 +35,7 @@ struct VideoGrid: View {
                 Text("登录后查看你关注的 UP 主发布的视频。")
             } actions: {
                 Button("扫码登录") { library.showingAccount = true }
-                    .buttonStyle(.borderedProminent).tint(.coral)
+                    .buttonStyle(.borderedProminent).tint(.biliPink)
             }
         } else {
             ScrollView {

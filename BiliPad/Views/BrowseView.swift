@@ -146,7 +146,7 @@ struct BrowseView: View {
             }
             .frame(maxWidth: 500).frame(height: 40)
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(focused ? Color.coral : Color(uiColor: .separator), lineWidth: 1))
+            .overlay(Capsule().stroke(focused ? Color.biliBlue : Color(uiColor: .separator), lineWidth: 1))
             if !compact { Spacer(minLength: 6) }
             HStack(spacing: compact ? 4 : 16) {
                 if !compact {
@@ -242,7 +242,7 @@ struct BrowseView: View {
                         .symbolVariant(active ? .fill : .none)
                         .font(.system(size: 21, weight: .medium))
                         .frame(width: 26, height: 24)
-                        .foregroundStyle(active ? Color.coral : Color.primary)
+                        .foregroundStyle(active ? Color.biliPink : Color.primary)
                     Text(tab.rawValue)
                         .font(.system(size: horizontal ? 15 : 12, weight: active ? .semibold : .regular))
                     if horizontal { Spacer() }

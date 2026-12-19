@@ -34,6 +34,7 @@ struct AccountView: View {
                     if let issue { Text(issue).foregroundStyle(.secondary) }
                 } else {
                     VStack(spacing: 10) {
+                        Image("BiliTV").resizable().scaledToFit().frame(width: 42, height: 42).foregroundStyle(Color.biliPink)
                         Text("扫码登录哔哩哔哩").font(.title2.bold())
                         Text("查看关注的 UP 主、收藏夹和历史记录").foregroundStyle(.secondary)
                     }

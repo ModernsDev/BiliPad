@@ -1,7 +1,8 @@
 import SwiftUI
 
 extension Color {
-    static let coral = Color(red: 0.96, green: 0.17, blue: 0.28)
+    static let biliPink = Color(red: 251 / 255, green: 89 / 255, blue: 137 / 255)
+    static let biliBlue = Color(red: 0, green: 161 / 255, blue: 214 / 255)
     static let canvas = Color(uiColor: .systemBackground)
     static let muted = Color(uiColor: .secondarySystemBackground)
     static let line = Color(uiColor: .separator).opacity(0.38)
@@ -9,22 +10,10 @@ extension Color {
 
 struct Brand: View {
     var body: some View {
-        HStack(spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.coral.opacity(0.35))
-                    .frame(width: 27, height: 18)
-                    .offset(y: -4)
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.coral)
-                    .frame(width: 34, height: 22)
-                    .overlay {
-                        Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white).offset(x: 1)
-                    }
-                    .offset(y: 2)
-            }
-            Text("BiliPad").font(.system(size: 23, weight: .heavy, design: .rounded)).tracking(-1.1)
+        HStack(spacing: 7) {
+            Image("BiliTV").resizable().scaledToFit()
+                .foregroundStyle(Color.biliPink).frame(width: 32, height: 32)
+            Text("BiliPad").font(.system(size: 23, weight: .bold, design: .rounded)).tracking(-0.65)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("BiliPad 首页")
@@ -100,7 +89,7 @@ struct Thumbnail: View {
             .overlay(alignment: .bottom) {
                 if progress > 0 {
                     GeometryReader { g in
-                        Color.coral.frame(width: g.size.width * progress)
+                        Color.biliPink.frame(width: g.size.width * progress)
                     }.frame(height: 3).background(.black.opacity(0.3))
                 }
             }
