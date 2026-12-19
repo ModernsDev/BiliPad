@@ -13,7 +13,6 @@ struct VideoActions: View {
     @Environment(\.openURL) private var openURL
     @State private var renewing = false
     @State private var showCoins = false
-    @State private var showTriple = false
     @State private var showFolders = false
     @State private var folders: [Folder] = []
 
@@ -34,7 +33,7 @@ struct VideoActions: View {
         .frame(minHeight: 44)
         .task { await refresh() }
         .onChange(of: scenePhase) {
-            if scenePhase == .active && !renewing && !showFolders && !showTriple && !showCoins {
+            if scenePhase == .active && !renewing && !showFolders && !showCoins {
                 Task { await refresh() }
             }
         }
@@ -50,19 +49,24 @@ struct VideoActions: View {
     private func controls(_ state: VideoRelation) -> some View {
         let remaining = max(0, info.coinLimit - state.coins)
         let ownVideo = library.account?.id == info.video.creator.id
+        let canTriple = !state.complete && !ownVideo
+        func triple() {
+            guard canTriple else { return }
+            start { send(.triple) }
+        }
         return HStack(spacing: 9) {
             HStack(spacing: 0) {
                 item(state.liked ? "hand.thumbsup.fill" : "hand.thumbsup", likes > 0 ? likes.compactCount : "点赞", state.liked)
                     .gesture(LongPressGesture(minimumDuration: 0.6).exclusively(before: TapGesture()).onEnded { result in
                         switch result {
-                        case .first: if !state.complete && !ownVideo { start { showTriple = true } }
+                        case .first: triple()
                         case .second: start { send(.like(!state.liked)) }
                         }
                     })
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(state.liked ? "取消点赞" : "点赞")
                     .accessibilityValue("\(likes) 个赞")
-                    .accessibilityHint("长按一键三连")
+                    .accessibilityHint(canTriple ? "长按直接三连" : "")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { start { send(.like(!state.liked)) } }
                 separator
@@ -85,7 +89,7 @@ struct VideoActions: View {
                 .popover(isPresented: $showFolders) { folderList }
             }
             .background(Color.muted, in: Capsule())
-            Button { start { showTriple = true } } label: {
+            Button(action: triple) {
                 HStack(spacing: 5) {
                     Image(systemName: state.complete ? "checkmark" : "sparkles")
                     Text(state.complete ? "已三连" : "一键三连")
@@ -95,13 +99,8 @@ struct VideoActions: View {
                 .background(state.complete ? Color.biliPink.opacity(0.12) : Color.biliPink, in: Capsule())
             }
             .opacity(ownVideo ? 0.45 : 1)
-            .disabled(state.complete || ownVideo)
-            .alert("一键三连？", isPresented: $showTriple) {
-                Button("取消", role: .cancel) {}
-                Button("确认三连") { send(.triple) }
-            } message: {
-                Text(remaining > 0 ? "点赞、投币并收藏到 B 站，最多消耗 \(remaining) 枚硬币。投币后不可撤回。" : "已投满硬币，将补齐点赞和 B 站收藏。")
-            }
+            .disabled(!canTriple)
+            .accessibilityHint(canTriple && remaining > 0 ? "直接提交，最多消耗 \(remaining) 枚硬币" : "")
         }
         .buttonStyle(InteractionButtonStyle())
         .font(.system(size: 14, weight: .semibold))
