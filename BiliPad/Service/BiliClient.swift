@@ -25,12 +25,15 @@ private final class SameHost: NSObject, URLSessionTaskDelegate {
 
 actor BiliClient {
     private let session: URLSession
-    private var guestTask: Task<String, Error>?
     private var signing: (WebQuery, Date)?
     private var login: Login?
-    private var loaded = false
+    private let onExpiry: @MainActor @Sendable () -> Void
+    private var homeIndex = 0
+    private var lastHome = [Int]()
+    private var homeHour = Date.distantPast
 
-    init() {
+    init(onExpiry: @escaping @MainActor @Sendable () -> Void) {
+        self.onExpiry = onExpiry
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -39,19 +42,43 @@ actor BiliClient {
         session = URLSession(configuration: config, delegate: SameHost(), delegateQueue: nil)
     }
 
-    func currentLogin() throws -> Creator? {
-        if !loaded {
-            login = try Login.read()
-            loaded = true
+    func restore() async throws -> Creator? {
+        guard let stored = try Login.read() else { return nil }
+        do {
+            let user = try await validate(session: stored.session, expected: stored.creator.id)
+            try Task.checkCancellation()
+            login = Login(session: stored.session, creator: user)
+            return user
+        } catch BiliError.login {
+            try signOut()
+            return nil
         }
-        return login?.creator
     }
 
     func signOut() throws {
         try Login.delete()
         login = nil
-        loaded = true
         signing = nil
+        resetHome()
+    }
+
+    private func validate(session token: String, expected: Int? = nil) async throws -> Creator {
+        let ids = try await deviceIDs()
+        let cookie = ids + "; SESSDATA=" + token + (expected.map { "; DedeUserID=\($0)" } ?? "")
+        let user = try await fetch("/x/web-interface/nav", cookie: cookie).0.checkedData()
+        try Task.checkCancellation()
+        guard user["isLogin"].exists else { throw BiliError.malformed }
+        guard user["isLogin"].bool else { throw BiliError.login }
+        guard user["mid"].int > 0 else { throw BiliError.malformed }
+        guard expected == nil || expected == user["mid"].int else { throw BiliError.login }
+        signing = (try WebQuery(nav: user), Date().addingTimeInterval(1800))
+        return Creator(JSON(["mid": user["mid"].int, "name": user["uname"].string, "face": user["face"].string]))
+    }
+
+    private func resetHome() {
+        homeIndex = 0
+        homeHour = Date()
+        lastHome.removeAll()
     }
 
     private func fetch(_ path: String, query: String = "", cookie: String = "",
@@ -72,42 +99,44 @@ actor BiliClient {
         return (JSON(try JSONSerialization.jsonObject(with: data)), http)
     }
 
-    private func visitor() async throws -> String {
-        if let guestTask { return try await guestTask.value }
-        let task = Task {
-            let value = try await fetch("/x/frontend/finger/spi").0.checkedData()
-            let a = value["b_3"].string
-            let b = value["b_4"].string
-            guard !a.isEmpty, !b.isEmpty else { throw BiliError.malformed }
-            return "buvid3=\(a); buvid4=\(b)"
-        }
-        guestTask = task
-        do { return try await task.value }
-        catch {
-            guestTask = nil
-            throw error
-        }
+    private func deviceIDs() async throws -> String {
+        if let ids = UserDefaults.standard.string(forKey: "visitorCookie") { return ids }
+        let value = try await fetch("/x/frontend/finger/spi").0.checkedData()
+        let a = value["b_3"].string
+        let b = value["b_4"].string
+        guard !a.isEmpty, !b.isEmpty else { throw BiliError.malformed }
+        let ids = "buvid3=\(a); buvid4=\(b)"
+        UserDefaults.standard.set(ids, forKey: "visitorCookie")
+        return ids
     }
 
     private func get(_ path: String, _ params: [String: String], signed: Bool = false) async throws -> JSON {
-        let guest = try await visitor()
-        _ = try currentLogin()
-        let cookie = guest + (login.map { "; SESSDATA=" + $0.session } ?? "")
-        let query: String
-        if signed {
-            if signing == nil || signing!.1 < Date() {
-                let nav = try await fetch("/x/web-interface/nav", cookie: cookie).0
-                signing = (try WebQuery(nav: nav["data"]), Date().addingTimeInterval(1800))
+        guard let active = login else { throw BiliError.login }
+        do {
+            if signed && (signing?.1 ?? .distantPast) < Date() {
+                _ = try await validate(session: active.session, expected: active.creator.id)
             }
-            guard let signer = signing?.0 else { throw BiliError.malformed }
-            query = signer.signed(params)
-        } else {
-            query = WebQuery.encode(params)
+            let ids = try await deviceIDs()
+            guard login?.session == active.session else { throw CancellationError() }
+            let cookie = ids + "; DedeUserID=\(active.creator.id); SESSDATA=" + active.session
+            let query: String
+            if signed {
+                guard let signer = signing?.0 else { throw BiliError.malformed }
+                query = signer.signed(params)
+            } else {
+                query = WebQuery.encode(params)
+            }
+            let result = try await fetch(path, query: query, cookie: cookie).0
+            try Task.checkCancellation()
+            guard login?.session == active.session else { throw CancellationError() }
+            if result["code"].int == -403 { signing = nil }
+            return try result.checkedData()
+        } catch BiliError.login {
+            guard login?.session == active.session else { throw CancellationError() }
+            try signOut()
+            await onExpiry()
+            throw BiliError.login
         }
-        let requestCookie = path.contains("/search/") && login == nil ? "" : cookie
-        let result = try await fetch(path, query: query, cookie: requestCookie).0
-        if result["code"].int == -403 { signing = nil }
-        return try result.checkedData()
     }
 
     func videos(_ feed: Feed, cursor: String? = nil) async throws -> VideoPage {
@@ -117,12 +146,25 @@ actor BiliClient {
         var more: Bool
         switch feed {
         case .home:
-            let index = String(page)
-            let data = try await get("/x/web-interface/wbi/index/top/feed/rcmd", [
-                "version": "1", "homepage_ver": "1", "feed_version": "V8", "ps": "18",
-                "fresh_idx": index, "brush": index, "fresh_idx_1h": index, "fresh_type": "4"
-            ], signed: true)
+            guard let account = login?.creator.id else { throw BiliError.login }
+            if Date().timeIntervalSince(homeHour) >= 3600 { resetHome() }
+            homeIndex += 1
+            let index = String(homeIndex)
+            var params = [
+                "version": "1", "homepage_ver": "1", "feed_version": "V8", "ps": "24",
+                "fresh_idx": index, "brush": index, "fresh_idx_1h": index, "web_location": "1430650",
+                "fresh_type": homeIndex == 1 ? "4" : cursor == nil ? "3" : "4"
+            ]
+            if !lastHome.isEmpty {
+                params["last_showlist"] = lastHome.map { "av_\($0)" }.joined(separator: ",")
+            }
+            let data = try await get("/x/web-interface/wbi/index/top/feed/rcmd", params, signed: true)
+            guard account == login?.creator.id else { throw CancellationError() }
+            if data["mid"].exists, data["mid"].int != account {
+                throw BiliError.response("推荐流未匹配当前账号，请刷新或重新扫码登录。")
+            }
             rows = data["item"].items.filter { $0["goto"].string == "av" }
+            lastHome = rows.map { $0["id"].int }.filter { $0 > 0 }
             more = !rows.isEmpty
         case .popular:
             let data = try await get("/x/web-interface/popular", ["pn": String(page), "ps": "20"])
@@ -171,7 +213,7 @@ actor BiliClient {
     }
 
     func folders() async throws -> [Folder] {
-        guard let id = try currentLogin()?.id else { throw BiliError.login }
+        guard let id = login?.creator.id else { throw BiliError.login }
         let data = try await get("/x/v3/fav/folder/created/list-all", ["up_mid": String(id), "type": "2"])
         return data["list"].items.map { Folder(id: $0["id"].int, name: $0["title"].string) }
     }
@@ -190,6 +232,14 @@ actor BiliClient {
             "oid": String(aid), "type": "1", "mode": latest ? "2" : "3", "plat": "1", "pagination_str": #"{"offset":""}"#
         ])
         return (data["top_replies"].items + data["replies"].items).compactMap(Reply.init).unique()
+    }
+
+    func dash(_ id: String, cid: Int) async throws -> DASH? {
+        let data = try await get("/x/player/wbi/playurl", [
+            "bvid": id, "cid": String(cid), "qn": "127", "fnval": "4048", "fnver": "0",
+            "platform": "pc", "fourk": "1", "high_quality": "1", "web_location": "1315873"
+        ], signed: true)
+        return DASH(data["dash"])
     }
 
     func stream(_ id: String, cid: Int, quality: Int) async throws -> Stream {
@@ -215,19 +265,18 @@ actor BiliClient {
         case 86090: return .scanned
         case 86038: throw BiliError.expiredQR
         case 0:
-            guard let url = response.url, let fields = response.allHeaderFields as? [String: String],
-                  let token = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
-                    .first(where: { $0.name == "SESSDATA" })?.value, !token.isEmpty else { throw BiliError.login }
-            let guest = try await visitor()
-            let user = try await fetch("/x/web-interface/nav", cookie: guest + "; SESSDATA=" + token).0.checkedData()
-            guard user["isLogin"].bool, user["mid"].int > 0 else { throw BiliError.login }
-            let account = Creator(JSON(["mid": user["mid"].int, "name": user["uname"].string, "face": user["face"].string]))
+            guard let url = response.url else { throw BiliError.malformed }
+            let fields = response.allHeaderFields.reduce(into: [String: String]()) { result, field in
+                result[String(describing: field.key)] = String(describing: field.value)
+            }
+            guard let token = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+                .first(where: { $0.name == "SESSDATA" })?.value, !token.isEmpty else { throw BiliError.login }
+            let account = try await validate(session: token)
             let new = Login(session: token, creator: account)
             try Task.checkCancellation()
             try new.save()
             login = new
-            loaded = true
-            signing = nil
+            resetHome()
             return .authenticated(account)
         default: throw BiliError.response(data["message"].string)
         }

@@ -8,6 +8,8 @@ struct PlayerView: View {
     @AppStorage("showDanmaku") private var showDanmaku = false
     @State private var bullets: [Bullet] = []
     @State private var bulletError: String?
+    @State private var bulletRetry = 0
+    @State private var bulletLoading = false
     @State private var visible = true
     @State private var scrubbing: Double?
     @State private var hideTask: Task<Void, Never>?
@@ -76,19 +78,98 @@ struct PlayerView: View {
         }
         .onChange(of: fullscreen) { visible = true; scheduleHide() }
         .onDisappear { hideTask?.cancel(); hintTask?.cancel() }
-        .task(id: showDanmaku ? playback.part?.id : nil) {
+        .task(id: bulletRequest) {
+            guard let request = bulletRequest else {
+                bullets = []
+                bulletLoading = false
+                bulletError = nil
+                return
+            }
             bullets = []
             bulletError = nil
-            guard showDanmaku, let cid = playback.part?.id else { return }
+            bulletLoading = true
             do {
-                let result = try await Bullet.load(cid: cid)
+                let result = try await Bullet.load(cid: request.cid, segment: request.segment)
                 try Task.checkCancellation()
                 bullets = result
-                if result.isEmpty { bulletError = "当前分 P 暂无弹幕" }
             } catch {
-                if !Task.isCancelled { bulletError = "弹幕加载失败" }
+                if Task.isCancelled { return }
+                bulletError = error.localizedDescription
+                visible = true
+                scheduleHide()
+            }
+            bulletLoading = false
+        }
+    }
+
+    private struct BulletRequest: Equatable {
+        let cid: Int
+        let segment: Int
+        let retry: Int
+    }
+
+    private var bulletRequest: BulletRequest? {
+        guard showDanmaku, let cid = playback.part?.id else { return nil }
+        let time = min(playback.elapsed, max(0, playback.duration - 0.01))
+        return BulletRequest(cid: cid, segment: Int(time / 360) + 1, retry: bulletRetry)
+    }
+
+    private var danmakuButton: some View {
+        Button {
+            showDanmaku.toggle()
+            scheduleHide()
+        } label: {
+            HStack(spacing: 4) {
+                Text("弹").font(.system(size: 14, weight: .bold))
+                    .frame(width: 25, height: 21)
+                    .foregroundStyle(showDanmaku ? .black : .white)
+                    .background(showDanmaku ? .white : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(.white, lineWidth: 1.5))
+                Text(showDanmaku ? "开" : "关").font(.caption.bold())
+            }
+            .frame(minWidth: 46, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(showDanmaku ? "关闭弹幕" : "打开弹幕")
+    }
+
+    @ViewBuilder private var bulletStatus: some View {
+        if showDanmaku {
+            if let bulletError {
+                Button {
+                    bulletRetry += 1
+                    scheduleHide()
+                } label: {
+                    Label("弹幕加载失败，点此重试", systemImage: "arrow.clockwise")
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(.black.opacity(0.65), in: Capsule())
+                }.accessibilityHint(bulletError)
+            } else if bulletLoading {
+                Text("正在载入弹幕…")
+            } else {
+                Text(bullets.isEmpty ? "本段暂无弹幕" : "本段 \(bullets.count) 条弹幕")
             }
         }
+    }
+
+    private var qualityMenu: some View {
+        Menu {
+            if playback.supportsAuto {
+                Button { playback.changeQuality(nil) } label: {
+                    if playback.selectedQuality == nil { Label("自动", systemImage: "checkmark") }
+                    else { Text("自动") }
+                }
+            }
+            ForEach(playback.choices, id: \.self) { value in
+                Button { playback.changeQuality(value) } label: {
+                    if playback.selectedQuality == value { Label(Stream.label(value), systemImage: "checkmark") }
+                    else { Text(Stream.label(value)) }
+                }
+            }
+        } label: {
+            Text(playback.qualityTitle).frame(minHeight: 44)
+        }
+        .accessibilityLabel("画质")
+        .accessibilityValue(playback.qualityTitle)
     }
 
     private var sponsorMenu: some View {
@@ -168,39 +249,20 @@ struct PlayerView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
                         Spacer()
-                        if let bulletError { Text(bulletError).font(.caption) }
                         sponsorMenu
-                        Button {
-                            showDanmaku.toggle()
-                            scheduleHide()
-                        } label: {
-                            Text("弹").font(.system(size: 15, weight: .bold))
-                                .frame(width: 27, height: 23)
-                                .foregroundStyle(showDanmaku ? .black : .white)
-                                .background(showDanmaku ? .white : .clear, in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: 1.5))
-                                .frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel(showDanmaku ? "关闭弹幕" : "打开弹幕")
                     }
                     Spacer()
+                    if !compact || bulletError != nil {
+                        bulletStatus.font(.caption.weight(.medium))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                     scrubber
                     HStack(spacing: compact ? 9 : 16) {
                         Text("\(Int(scrubbing ?? playback.elapsed).clock) / \(Int(playback.duration).clock)")
                             .monospacedDigit().font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.75)
                         Spacer(minLength: 0)
-                        Menu {
-                            ForEach(playback.choices, id: \.self) { value in
-                                Button {
-                                    playback.changeQuality(value)
-                                } label: {
-                                    if playback.quality == value { Label(Stream.label(value), systemImage: "checkmark") }
-                                    else { Text(Stream.label(value)) }
-                                }
-                            }
-                        } label: {
-                            Text(Stream.label(playback.quality ?? 0)).frame(minHeight: 40)
-                        }.accessibilityLabel("画质")
+                        danmakuButton
+                        qualityMenu
                         Menu {
                             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
                                 Button {

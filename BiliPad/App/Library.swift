@@ -14,7 +14,12 @@ struct WatchRecord: Codable, Identifiable {
 
 @MainActor @Observable
 final class Library {
-    let client = BiliClient()
+    @ObservationIgnored lazy var client = BiliClient { [weak self] in
+        self?.showingAccount = false
+        self?.account = nil
+    }
+    var checkingLogin = true
+    var loginIssue: String?
     private(set) var history: [WatchRecord] = []
     private(set) var bookmarks: [Video] = []
     var account: Creator?
@@ -35,8 +40,11 @@ final class Library {
     }
 
     func restore() async {
-        do { account = try await client.currentLogin() }
-        catch { issue = error.localizedDescription }
+        checkingLogin = true
+        loginIssue = nil
+        defer { checkingLogin = false }
+        do { account = try await client.restore() }
+        catch { if !Task.isCancelled { loginIssue = error.localizedDescription } }
     }
 
     func toggle(_ video: Video) {

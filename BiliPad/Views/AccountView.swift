@@ -12,51 +12,59 @@ struct AccountView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                if let account = library.account {
-                    Avatar(url: account.avatar, name: account.name, size: 90)
-                    Text(account.name).font(.title2.bold())
-                    Text("退出后将清除这台 iPad 上的登录信息。本机收藏和历史记录会保留。")
-                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                    Button("退出登录", role: .destructive) { confirm = true }
-                        .buttonStyle(.bordered)
-                        .confirmationDialog("退出 B 站账号？", isPresented: $confirm) {
-                            Button("退出登录", role: .destructive) {
-                                Task {
-                                    do {
-                                        try await library.client.signOut()
-                                        library.account = nil
-                                        dismiss()
-                                    } catch { issue = error.localizedDescription }
+            ScrollView {
+                VStack(spacing: 20) {
+                    if let account = library.account {
+                        Avatar(url: account.avatar, name: account.name, size: 90)
+                        Text(account.name).font(.title2.bold())
+                        Text("退出后将清除这台 iPad 上的登录信息。本机收藏和历史记录会保留。")
+                            .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        Button("退出登录", role: .destructive) { confirm = true }
+                            .buttonStyle(.bordered)
+                            .confirmationDialog("退出 B 站账号？", isPresented: $confirm) {
+                                Button("退出登录", role: .destructive) {
+                                    Task {
+                                        do {
+                                            try await library.client.signOut()
+                                            library.showingAccount = false
+                                            library.account = nil
+                                            dismiss()
+                                        } catch { issue = error.localizedDescription }
+                                    }
                                 }
                             }
-                        }
-                    if let issue { Text(issue).foregroundStyle(.secondary) }
-                } else {
-                    VStack(spacing: 10) {
-                        Image("BiliTV").resizable().scaledToFit().frame(width: 42, height: 42).foregroundStyle(Color.biliPink)
-                        Text("扫码登录哔哩哔哩").font(.title2.bold())
-                        Text("查看关注的 UP 主、收藏夹和历史记录").foregroundStyle(.secondary)
-                    }
-                    if let issue {
-                        ProblemView(message: issue) { refresh += 1 }
+                        if let issue { Text(issue).foregroundStyle(.secondary) }
                     } else {
-                        Group {
-                            if let qr {
-                                Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
-                                    .padding(16).background(.white).clipShape(RoundedRectangle(cornerRadius: 14))
-                                    .accessibilityLabel("哔哩哔哩登录二维码")
-                            } else { ProgressView() }
-                        }.frame(width: 240, height: 240)
-                        Text(status).font(.headline)
+                        VStack(spacing: 10) {
+                            Image("BiliTV").resizable().scaledToFit().frame(width: 42, height: 42).foregroundStyle(Color.biliPink)
+                            Text("登录 BiliPad").font(.title.bold())
+                            Text("登录哔哩哔哩后，查看个性化推荐和会员画质").foregroundStyle(.secondary)
+                        }
+                        if let issue {
+                            ProblemView(message: issue) { refresh += 1 }
+                        } else {
+                            Group {
+                                if let qr {
+                                    Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
+                                        .padding(16).background(.white).clipShape(RoundedRectangle(cornerRadius: 14))
+                                        .accessibilityLabel("哔哩哔哩登录二维码")
+                                } else { ProgressView() }
+                            }.frame(width: 240, height: 240)
+                            Text(status).font(.headline)
+                        }
+                        Text("无需输入密码。登录信息仅保存在这台 iPad 的钥匙串中。")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
-                    Text("无需输入密码。登录信息仅保存在这台 iPad 的钥匙串中。")
-                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
+                .padding(28).frame(maxWidth: 465)
+                .frame(maxWidth: .infinity)
             }
-            .padding(28).frame(maxWidth: 430)
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.center)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                if library.account != nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                }
             }
         }
         .presentationDetents([.height(560), .large])
@@ -85,7 +93,6 @@ struct AccountView: View {
                 case .scanned: status = "已扫码，请在手机上确认"
                 case .authenticated(let account):
                     library.account = account
-                    dismiss()
                     return
                 }
             }

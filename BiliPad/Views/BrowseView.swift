@@ -76,7 +76,6 @@ struct BrowseView: View {
                                   edge: wide ? 18 : 16, open: open)
                             .id(feed)
                             .id(reload)
-                            .id(library.account?.id)
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -89,13 +88,8 @@ struct BrowseView: View {
             .background(Color.canvas)
         }
         .ignoresSafeArea(.keyboard)
-        .onChange(of: library.account?.id) {
-            folders = []
-            savedSource = .bookmarks
-            onlineHistory = false
-        }
-        .task(id: section == .bookmarks ? library.account?.id : nil) {
-            guard section == .bookmarks, library.account != nil else { return }
+        .task(id: section) {
+            guard section == .bookmarks else { return }
             await loadFolders()
         }
         .confirmationDialog("清空这台 iPad 上的观看历史？", isPresented: $clear) {
@@ -166,7 +160,7 @@ struct BrowseView: View {
                     Avatar(url: library.account?.avatar, name: library.account?.name ?? "", size: 36)
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(library.account?.name ?? "扫码登录")
+                .accessibilityLabel(library.account?.name ?? "账号")
             }
             .frame(minWidth: wide ? 164 : nil, alignment: .trailing)
         }
@@ -200,9 +194,7 @@ struct BrowseView: View {
                         ForEach(folders) { folder in
                             Button(folder.name) { savedSource = .folder(folder.id) }
                         }
-                        if library.account == nil {
-                            Button("登录查看 B 站收藏夹") { library.showingAccount = true }
-                        } else if folderError != nil {
+                        if folderError != nil {
                             Button("重新加载收藏夹") { Task { await loadFolders() } }
                         }
                     } label: {
@@ -214,7 +206,7 @@ struct BrowseView: View {
                 } else if section == .history {
                     Chip(title: "本机", active: !onlineHistory) { onlineHistory = false }
                     Chip(title: "B 站", active: onlineHistory) {
-                        if library.account == nil { library.showingAccount = true } else { onlineHistory = true }
+                        onlineHistory = true
                     }
                 }
                 Spacer()
@@ -225,7 +217,7 @@ struct BrowseView: View {
                 }
             }
             .padding(.horizontal, 18).frame(height: 44)
-            if section == .bookmarks, let folderError, library.account != nil {
+            if section == .bookmarks, let folderError {
                 Text(folderError).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
             }
         }

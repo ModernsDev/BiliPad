@@ -6,10 +6,20 @@ struct BiliPadApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(library)
-                .tint(.primary)
-                .task { await library.restore() }
+            ZStack {
+                if library.checkingLogin {
+                    ProgressView("正在验证登录状态…")
+                } else if let error = library.loginIssue {
+                    ProblemView(message: error) { Task { await library.restore() } }
+                } else if let account = library.account {
+                    RootView().id(account.id)
+                } else {
+                    AccountView()
+                }
+            }
+            .environment(library)
+            .tint(.primary)
+            .task { await library.restore() }
         }
     }
 }

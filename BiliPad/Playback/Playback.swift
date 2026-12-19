@@ -24,6 +24,11 @@ final class Playback {
     private var sponsorData: SponsorBlock?
     private var sponsorTask: Task<Void, Never>?
     private var library: Library?
+    private(set) var selectedQuality: Int?
+    private var adaptive: DASH?
+    private var mediaServer: MediaServer?
+    private var estimate = BandwidthEstimate()
+    private var loadingID = UUID()
     private var source: Stream?
     private var backupIndex = 0
     private var wantsPlay = true
@@ -46,7 +51,7 @@ final class Playback {
                 return previous?.cid == part.id
             } ?? details.parts[0]
             let time = previous?.cid == selected.id ? (previous?.resumeAt ?? 0) : 0
-            load(selected, qn: 80, resume: time)
+            load(selected, qn: nil, resume: time)
             loadSponsors()
         } catch {
             if !Task.isCancelled { fail(error) }
@@ -100,26 +105,38 @@ final class Playback {
     func choose(_ next: Part) {
         guard next != part else { return }
         record()
-        load(next, qn: quality ?? 80, resume: 0)
+        load(next, qn: nil, resume: 0)
     }
 
-    func changeQuality(_ value: Int) {
-        guard let part, value != quality else { return }
+    var supportsAuto: Bool { mediaServer != nil }
+
+    var qualityTitle: String {
+        let label = quality.map(Stream.label) ?? ""
+        guard selectedQuality == nil else { return label }
+        return label.isEmpty ? "自动" : "自动 · " + label
+    }
+
+    func changeQuality(_ value: Int?) {
+        guard let part, value != selectedQuality else { return }
         load(part, qn: value, resume: elapsed, autoplay: wantsPlay)
     }
 
     func retry() {
         guard let part else { return }
-        load(part, qn: quality ?? 80, resume: elapsed)
+        load(part, qn: selectedQuality, resume: elapsed)
     }
 
-    private func load(_ selected: Part, qn: Int, resume: Double, autoplay: Bool = true) {
+    private func load(_ selected: Part, qn: Int?, resume: Double, autoplay: Bool = true) {
         guard let library, let info else { return }
         sourceTask?.cancel()
         generation += 1
         player.pause()
         player.replaceCurrentItem(with: nil)
         source = nil
+        mediaServer = nil
+        selectedQuality = qn
+        loadingID = UUID()
+        let requestID = loadingID
         isSeeking = false
         if part != selected {
             sponsors = SponsorTimeline(sponsorData?.ranges(for: selected) ?? [])
@@ -138,17 +155,45 @@ final class Playback {
         wantsPlay = autoplay
         pendingSeek = resume
         backupIndex = 0
+        let measure: @Sendable (Double) -> Void = { [weak self] sample in
+            Task { @MainActor in
+                guard let self, self.loadingID == requestID, self.selectedQuality == nil else { return }
+                self.estimate.measure(sample)
+                self.player.currentItem?.preferredPeakBitRate = self.estimate.ceiling(rate: self.speed)
+            }
+        }
         sourceTask = Task {
             do {
-                let stream = try await library.client.stream(info.video.id, cid: selected.id, quality: qn)
+                let dash = try await library.client.dash(info.video.id, cid: selected.id)
                 try Task.checkCancellation()
+                adaptive = dash
                 let audio = AVAudioSession.sharedInstance()
                 try audio.setCategory(.playback, mode: .moviePlayback)
                 try audio.setActive(true)
-                source = stream
-                choices = stream.options
-                quality = stream.quality
-                attach(stream.urls[0])
+                if let dash {
+                    choices = dash.videos.map(\.id)
+                    if let qn, !choices.contains(qn) {
+                        selectedQuality = nil
+                        throw BiliError.response("所选画质已不可用，请重试自动画质。")
+                    }
+                    let server = try MediaServer(dash, quality: qn, speed: measure)
+                    let url = try await server.start()
+                    try Task.checkCancellation()
+                    mediaServer = server
+                    quality = qn
+                    let item = AVPlayerItem(url: url)
+                    item.preferredForwardBufferDuration = 18
+                    if qn == nil { item.preferredPeakBitRate = estimate.ceiling(rate: speed) }
+                    player.replaceCurrentItem(with: item)
+                } else {
+                    let stream = try await library.client.stream(info.video.id, cid: selected.id, quality: qn ?? 80)
+                    try Task.checkCancellation()
+                    source = stream
+                    quality = stream.quality
+                    selectedQuality = stream.quality
+                    choices = stream.options
+                    attach(stream.urls[0])
+                }
             } catch {
                 if !Task.isCancelled { fail(error) }
             }
@@ -189,7 +234,7 @@ final class Playback {
             pendingSeek = nil
             loading = false
             if target > 0 { move(to: target) }
-            if wantsPlay { player.playImmediately(atRate: speed) }
+            if wantsPlay { player.play() }
         }
         if isSeeking { return }
         let time = player.currentTime().seconds
@@ -197,6 +242,12 @@ final class Playback {
         elapsed = max(0, time)
         playing = player.timeControlStatus == .playing
         waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if mediaServer != nil, selectedQuality == nil, let tracks = adaptive?.videos {
+            let size = item.presentationSize
+            if let match = tracks.last(where: { abs(CGFloat($0.height) - size.height) < 3 && abs(CGFloat($0.width) - size.width) < 5 }) {
+                quality = match.id
+            }
+        }
         if time > 0 { hasFrame = true }
         if playing && !sponsors.ranges.isEmpty, let skip = sponsors.skip(at: time, duration: duration) {
             seek(to: skip.to, skip: skip)
@@ -243,7 +294,7 @@ final class Playback {
         } else {
             if ended { move(to: 0) }
             wantsPlay = true
-            player.playImmediately(atRate: speed)
+            player.play()
         }
     }
 
@@ -258,6 +309,9 @@ final class Playback {
     func setRate(_ value: Float) {
         speed = value
         player.defaultRate = value
+        if selectedQuality == nil && mediaServer != nil {
+            player.currentItem?.preferredPeakBitRate = estimate.ceiling(rate: value)
+        }
         if playing { player.rate = value }
     }
 
@@ -278,6 +332,8 @@ final class Playback {
     func stop() {
         sourceTask?.cancel()
         sourceTask = nil
+        mediaServer = nil
+        loadingID = UUID()
         sponsorTask?.cancel()
         sponsorTask = nil
         generation += 1

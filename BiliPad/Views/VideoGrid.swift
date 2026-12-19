@@ -28,43 +28,32 @@ struct VideoGrid: View {
     }
 
     var body: some View {
-        if feed == .following && library.account == nil {
-            ContentUnavailableView {
-                Label("关注动态", systemImage: "rectangle.stack")
-            } description: {
-                Text("登录后查看你关注的 UP 主发布的视频。")
-            } actions: {
-                Button("扫码登录") { library.showingAccount = true }
-                    .buttonStyle(.borderedProminent).tint(.biliPink)
-            }
-        } else {
-            ScrollView {
-                let list = videos
-                let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16, alignment: .top), count: count)
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
-                    ForEach(list) { video in
-                        VideoCard(video: video, fromHistory: feed == .history) {
-                            open(Destination(id: video.id, preview: video))
-                        }
+        ScrollView {
+            let list = videos
+            let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16, alignment: .top), count: count)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                ForEach(list) { video in
+                    VideoCard(video: video, fromHistory: feed == .history) {
+                        open(Destination(id: video.id, preview: video))
                     }
                 }
-                .padding(.horizontal, edge)
-                .padding(.bottom, 16)
-                if !local && loading {
-                    ProgressView().padding(.vertical, items.isEmpty ? 90 : 16)
-                } else if let issue {
-                    ProblemView(message: issue) { Task { await load(reset: items.isEmpty) } }
-                } else if list.isEmpty {
-                    emptyState
-                } else if cursor != nil {
-                    Button("加载更多") { Task { await load(reset: false) } }
-                        .buttonStyle(.bordered).padding(.bottom, 16)
-                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { if !local { await load(reset: true) } }
-            .task { if !local && items.isEmpty { await load(reset: true) } }
+            .padding(.horizontal, edge)
+            .padding(.bottom, 16)
+            if !local && loading {
+                ProgressView().padding(.vertical, items.isEmpty ? 90 : 16)
+            } else if let issue {
+                ProblemView(message: issue) { Task { await load(reset: items.isEmpty) } }
+            } else if list.isEmpty {
+                emptyState
+            } else if cursor != nil {
+                Button("加载更多") { Task { await load(reset: false) } }
+                    .buttonStyle(.bordered).padding(.bottom, 16)
+            }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { if !local { await load(reset: true) } }
+        .task { if !local && items.isEmpty { await load(reset: true) } }
     }
 
     @ViewBuilder private var emptyState: some View {

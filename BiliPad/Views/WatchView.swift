@@ -111,7 +111,7 @@ struct WatchView: View {
             Button { library.showingAccount = true } label: {
                 Avatar(url: library.account?.avatar, name: library.account?.name ?? "", size: 34)
                     .frame(width: 44, height: 44)
-            }.accessibilityLabel(library.account?.name ?? "扫码登录")
+            }.accessibilityLabel(library.account?.name ?? "账号")
         }
         .buttonStyle(.plain)
         .frame(height: 57)

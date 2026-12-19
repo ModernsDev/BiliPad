@@ -14,7 +14,7 @@ enum BiliError: LocalizedError {
         case .http(412), .http(429): "哔哩哔哩暂时限制了请求，请稍后再试。"
         case .http(let code): "网络请求失败（HTTP \(code)）。"
         case .malformed: "无法读取哔哩哔哩返回的数据。"
-        case .restricted: "此视频当前没有可播放的 MP4 视频流。"
+        case .restricted: "此视频当前没有可用的音视频流。"
         case .login: "请重新扫码登录。"
         case .expiredQR: "二维码已过期，请刷新。"
         }
@@ -184,7 +184,10 @@ struct Stream {
 
     static func label(_ quality: Int) -> String {
         switch quality {
-        case 120...: "4K"
+        case 127: "8K"
+        case 126: "杜比视界"
+        case 125: "HDR"
+        case 120: "4K"
         case 116: "1080p 60"
         case 112: "1080p+"
         case 80: "1080p"
