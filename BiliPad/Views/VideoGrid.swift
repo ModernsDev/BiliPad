@@ -70,6 +70,8 @@ struct VideoGrid: View {
                     description: Text("播放过的视频会出现在这里。"))
             case .following:
                 ContentUnavailableView("暂无新投稿", systemImage: "rectangle.stack")
+            case .uploads(let creator):
+                ContentUnavailableView("\(creator.name) 暂无公开视频", systemImage: "play.rectangle")
             case .search(let term):
                 ContentUnavailableView.search(text: term)
             default:

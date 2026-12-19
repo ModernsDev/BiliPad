@@ -5,6 +5,7 @@ enum Feed: Hashable {
     case popular
     case search(String)
     case following
+    case uploads(Creator)
     case bookmarks
     case folder(Int)
     case history
@@ -161,6 +162,15 @@ actor BiliClient {
         }
     }
 
+    func followings(page: Int) async throws -> FollowingPage {
+        guard let id = login?.creator.id else { throw BiliError.login }
+        let data = try await request("/x/relation/followings", [
+            "vmid": String(id), "pn": String(page), "ps": String(FollowingPage.size),
+            "order": "desc", "order_type": "attention"
+        ])
+        return try FollowingPage(data, page: page)
+    }
+
     func videos(_ feed: Feed, cursor: String? = nil) async throws -> VideoPage {
         let page = Int(cursor ?? "") ?? 1
         let next = String(page + 1)
@@ -204,10 +214,22 @@ actor BiliClient {
             let data = try await request("/x/polymer/web-dynamic/v1/feed/all", params)
             let videos = data["items"].items.compactMap { item -> Video? in
                 let modules = item["modules"]
-                return Video(modules["module_dynamic"]["major"]["archive"], author: modules["module_author"])
+                let author = modules["module_author"]
+                return Video(modules["module_dynamic"]["major"]["archive"], author: Creator(author), posted: author["pub_ts"].int)
             }
             let offset = data["offset"].string
             return VideoPage(videos: videos.unique(), next: data["has_more"].bool && !offset.isEmpty && offset != cursor ? offset : nil)
+        case .uploads(let creator):
+            let size = 30
+            let data = try await request("/x/space/wbi/arc/search", [
+                "mid": String(creator.id), "pn": String(page), "ps": String(size), "order": "pubdate",
+                "tid": "0", "platform": "web", "web_location": "333.1387"
+            ], signed: true)
+            guard let count = Int(data["page"]["count"].string), count >= 0 else { throw BiliError.malformed }
+            let uploads = data["list"]["vlist"].items
+            let videos = uploads.compactMap { Video($0, author: creator) }.unique()
+            guard !videos.isEmpty || count <= (page - 1) * size else { throw BiliError.malformed }
+            return VideoPage(videos: videos, next: page * size < count ? next : nil)
         case .folder(let id):
             let data = try await request("/x/v3/fav/resource/list", [
                 "media_id": String(id), "pn": String(page), "ps": "20", "order": "mtime", "platform": "web"

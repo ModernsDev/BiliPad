@@ -72,8 +72,23 @@ struct Creator: Identifiable, Codable, Hashable {
 
     init(_ json: JSON) {
         id = json["mid"].int
-        name = json["name"].string
+        name = json["name"].exists ? json["name"].string : json["uname"].string
         avatar = json["face"].url
+    }
+}
+
+struct FollowingPage {
+    static let size = 50
+    let creators: [Creator]
+    let total: Int
+    let next: Int?
+
+    init(_ data: JSON, page: Int) throws {
+        guard let count = Int(data["total"].string), count >= 0 else { throw BiliError.malformed }
+        total = count
+        creators = data["list"].items.map(Creator.init).filter { $0.id > 0 && !$0.name.isEmpty }.unique()
+        guard !creators.isEmpty || count <= (page - 1) * Self.size else { throw BiliError.malformed }
+        next = page * Self.size < count ? page + 1 : nil
     }
 }
 
@@ -88,7 +103,7 @@ struct Video: Identifiable, Codable, Hashable {
 
     var link: URL { URL(string: "https://www.bilibili.com/video/\(id)/")! }
 
-    init?(_ json: JSON, author: JSON? = nil) {
+    init?(_ json: JSON, author: Creator? = nil, posted: Int? = nil) {
         let bv = json["bvid"].string
         guard bv.range(of: "^BV[a-zA-Z0-9]{10}$", options: .regularExpression) != nil else { return nil }
         id = bv
@@ -101,7 +116,7 @@ struct Video: Identifiable, Codable, Hashable {
             .replacingOccurrences(of: "&amp;", with: "&")
         cover = json["pic"].url ?? json["cover"].url
         if let author {
-            creator = Creator(author)
+            creator = author
         } else if json["owner"].exists {
             creator = Creator(json["owner"])
         } else if json["upper"].exists {
@@ -110,7 +125,9 @@ struct Video: Identifiable, Codable, Hashable {
             creator = Creator(JSON(["mid": json["mid"].int, "name": json["author"].string,
                                     "face": json["upic"].string]))
         }
-        let time = json["duration"].exists ? json["duration"] : json["duration_text"]
+        let time = if json["duration"].exists { json["duration"] }
+            else if json["duration_text"].exists { json["duration_text"] }
+            else { json["length"] }
         duration = time.string.split(separator: ":").reduce(0) { min($0, 1_000_000) * 60 + min(max(Int($1) ?? 0, 0), 30_000_000) }
         if json["stat"]["view"].exists {
             views = json["stat"]["view"].int
@@ -119,7 +136,7 @@ struct Video: Identifiable, Codable, Hashable {
         } else {
             views = json["play"].int
         }
-        published = json["pubdate"].int > 0 ? json["pubdate"].int : author?["pub_ts"].int ?? 0
+        published = json["pubdate"].int > 0 ? json["pubdate"].int : posted ?? json["created"].int
     }
 }
 

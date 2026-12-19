@@ -14,15 +14,6 @@ private enum SectionTab: String, CaseIterable {
         case .history: "clock"
         }
     }
-
-    var feed: Feed {
-        switch self {
-        case .home: .home
-        case .subscriptions: .following
-        case .bookmarks: .bookmarks
-        case .history: .history
-        }
-    }
 }
 
 struct BrowseView: View {
@@ -30,6 +21,7 @@ struct BrowseView: View {
     @Environment(Library.self) private var library
     @State private var section: SectionTab = .home
     @State private var topic = "推荐"
+    @State private var selectedCreator: Creator?
     @State private var expanded = false
     @State private var query = ""
     @State private var search = ""
@@ -50,7 +42,7 @@ struct BrowseView: View {
             if topic == "推荐" { return .home }
             if topic == "热门" { return .popular }
             return .search(topic)
-        case .subscriptions: return .following
+        case .subscriptions: return selectedCreator.map(Feed.uploads) ?? .following
         case .bookmarks: return savedSource
         case .history: return onlineHistory ? .cloudHistory : .history
         }
@@ -185,6 +177,10 @@ struct BrowseView: View {
                 }.padding(.horizontal, 18)
             }
             .scrollIndicators(.hidden)
+        } else if section == .subscriptions {
+            FollowingBar(selected: $selectedCreator)
+                .id(reload)
+                .onChange(of: selectedCreator) { focused = false }
         } else {
             HStack(spacing: 12) {
                 Text(section.rawValue).font(.title2.bold())
