@@ -44,11 +44,12 @@ actor BiliClient {
     }
 
     func restore() async throws -> Creator? {
-        guard let stored = try Login.read() else { return nil }
+        guard var stored = try Login.read() else { return nil }
         do {
             let user = try await validate(session: stored.session, expected: stored.creator.id)
             try Task.checkCancellation()
-            login = Login(session: stored.session, creator: user, csrf: stored.csrf)
+            stored.creator = user
+            login = stored
             return user
         } catch BiliError.login {
             try signOut()
@@ -83,7 +84,7 @@ actor BiliClient {
     }
 
     private func fetch(_ path: String, query: String = "", cookie: String = "",
-                       passport: Bool = false, form: String? = nil) async throws -> (JSON, HTTPURLResponse) {
+                       passport: Bool = false, form: String? = nil, videoID: String? = nil) async throws -> (JSON, HTTPURLResponse) {
         let host = passport ? "passport.bilibili.com" : "api.bilibili.com"
         guard let url = URL(string: "https://\(host)\(path)" + (query.isEmpty ? "" : "?" + query)) else {
             throw BiliError.malformed
@@ -91,7 +92,8 @@ actor BiliClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue(ClientHeaders.agent, forHTTPHeaderField: "User-Agent")
         let site = path.contains("/search/") ? "https://search.bilibili.com" : "https://www.bilibili.com"
-        request.setValue(passport ? "https://passport.bilibili.com/login" : site + "/", forHTTPHeaderField: "Referer")
+        let referer = videoID.map { "https://www.bilibili.com/video/av\($0)/" } ?? (passport ? "https://passport.bilibili.com/login" : site + "/")
+        request.setValue(referer, forHTTPHeaderField: "Referer")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         if !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if let form {
@@ -125,14 +127,15 @@ actor BiliClient {
             }
             let ids = try await deviceIDs()
             guard login?.session == active.session else { throw CancellationError() }
-            var cookie = ids + "; DedeUserID=\(active.creator.id); SESSDATA=" + active.session
+            let cookie = active.cookie(device: ids)
             let query: String
             var form: String?
             if post {
-                guard let csrf = active.csrf, !csrf.isEmpty else { throw BiliError.renewLogin }
-                cookie += "; bili_jct=" + csrf
+                guard canInteract, let csrf = active.csrf else { throw BiliError.renewLogin }
                 var fields = params
                 fields["csrf"] = csrf
+                fields["cross_domain"] = "true"
+                if params["aid"] != nil { fields["source"] = "web_normal" }
                 form = WebQuery.encode(fields)
                 query = ""
             } else if signed {
@@ -141,10 +144,14 @@ actor BiliClient {
             } else {
                 query = WebQuery.encode(params)
             }
-            let result = try await fetch(path, query: query, cookie: cookie, form: form).0
+            let videoID = post ? params["aid"] ?? params["rid"] : nil
+            let result = try await fetch(path, query: query, cookie: cookie, form: form, videoID: videoID).0
             try Task.checkCancellation()
             guard login?.session == active.session else { throw CancellationError() }
-            if result["code"].int == -403 { signing = nil }
+            if post, [-401, -403, -352, -412].contains(result["code"].int) || result["data"]["v_voucher"].exists {
+                throw BiliError.interactionDenied(result["code"].int)
+            }
+            if signed && result["code"].int == -403 { signing = nil }
             return try result.checkedData()
         } catch BiliError.login {
             guard login?.session == active.session else { throw CancellationError() }
@@ -227,7 +234,7 @@ actor BiliClient {
         return VideoPage(videos: videos, next: more && !videos.isEmpty ? next : nil)
     }
 
-    var canInteract: Bool { login?.csrf?.isEmpty == false }
+    var canInteract: Bool { login?.csrf?.isEmpty == false && login?.userCheck?.isEmpty == false }
 
     func relation(_ aid: Int) async throws -> VideoRelation {
         try await VideoRelation(request("/x/web-interface/archive/relation", ["aid": String(aid)]))
@@ -236,9 +243,15 @@ actor BiliClient {
     func submit(_ action: VideoAction, aid: Int, current: VideoRelation) async throws -> VideoRelation {
         guard submitting.insert(aid).inserted else { throw BiliError.response("正在提交，请稍候。") }
         defer { submitting.remove(aid) }
-        let data = try await request(action.path, action.parameters(aid: aid), post: true)
+        if case .triple = action, current.complete { return current }
+        _ = try await request(action.path, action.parameters(aid: aid), post: true)
         var updated = current
-        try updated.apply(action, response: data)
+        switch action {
+        case .triple: return try await relation(aid)
+        case .like(let value): updated.liked = value
+        case .coin(let count): updated.coins += count
+        case .favorite(_, let remaining): updated.favorited = remaining
+        }
         return updated
     }
 
@@ -269,6 +282,26 @@ actor BiliClient {
         return (data["top_replies"].items + data["replies"].items).compactMap(Reply.init).unique()
     }
 
+    func subtitleTracks(aid: Int, cid: Int) async throws -> [SubtitleTrack] {
+        let data = try await request("/x/player/wbi/v2", ["aid": String(aid), "cid": String(cid)], signed: true)
+        guard !data["aid"].exists || data["aid"].int == aid,
+              !data["cid"].exists || data["cid"].int == cid else { throw BiliError.malformed }
+        let entries = data["subtitle"]["subtitles"].items
+        let tracks = entries.compactMap(SubtitleTrack.init).unique()
+        if !entries.isEmpty && tracks.isEmpty { throw BiliError.response("暂时无法读取此视频的字幕地址。") }
+        return tracks
+    }
+
+    func subtitles(_ track: SubtitleTrack) async throws -> Subtitles {
+        var request = URLRequest(url: track.url)
+        request.setValue(ClientHeaders.agent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BiliError.malformed }
+        guard http.statusCode == 200 else { throw BiliError.http(http.statusCode) }
+        return try Subtitles(data)
+    }
+
     func dash(_ id: String, cid: Int) async throws -> DASH? {
         let data = try await request("/x/player/wbi/playurl", [
             "bvid": id, "cid": String(cid), "qn": "127", "fnval": "4048", "fnver": "0",
@@ -285,24 +318,27 @@ actor BiliClient {
     }
 
     func newCode() async throws -> QRCode {
-        let data = try await fetch("/x/passport-login/web/qrcode/generate", passport: true).0.checkedData()
+        let ids = try await deviceIDs()
+        let data = try await fetch("/x/passport-login/web/qrcode/generate", cookie: ids, passport: true).0.checkedData()
         guard let url = data["url"].url, let host = url.host, host.hasSuffix(".bilibili.com"),
               !data["qrcode_key"].string.isEmpty else { throw BiliError.malformed }
         return QRCode(url: url, key: data["qrcode_key"].string)
     }
 
     func poll(_ code: QRCode) async throws -> LoginStatus {
+        let ids = try await deviceIDs()
         let (result, response) = try await fetch("/x/passport-login/web/qrcode/poll",
-            query: WebQuery.encode(["qrcode_key": code.key]), passport: true)
+            query: WebQuery.encode(["qrcode_key": code.key]), cookie: ids, passport: true)
         let data = try result.checkedData()
         switch data["code"].int {
         case 86101: return .waiting
         case 86090: return .scanned
         case 86038: throw BiliError.expiredQR
         case 0:
-            let (token, csrf) = try Login.credentials(response)
-            let account = try await validate(session: token)
-            let new = Login(session: token, creator: account, csrf: csrf)
+            let credentials = try Login.credentials(response)
+            let account = try await validate(session: credentials.session, expected: login?.creator.id)
+            let new = Login(session: credentials.session, creator: account, csrf: credentials.csrf,
+                            userCheck: credentials.userCheck, sid: credentials.sid)
             try Task.checkCancellation()
             try new.save()
             login = new

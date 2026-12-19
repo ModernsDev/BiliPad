@@ -12,10 +12,20 @@ enum LoginStatus {
 
 struct Login: Codable {
     let session: String
-    let creator: Creator
+    var creator: Creator
     let csrf: String?
+    var userCheck: String?
+    var sid: String?
 
-    static func credentials(_ response: HTTPURLResponse) throws -> (session: String, csrf: String) {
+    func cookie(device: String) -> String {
+        var fields = [device, "DedeUserID=\(creator.id)", "SESSDATA=" + session]
+        if let csrf { fields.append("bili_jct=" + csrf) }
+        if let userCheck { fields.append("DedeUserID__ckMd5=" + userCheck) }
+        if let sid { fields.append("sid=" + sid) }
+        return fields.joined(separator: "; ")
+    }
+
+    static func credentials(_ response: HTTPURLResponse) throws -> (session: String, csrf: String, userCheck: String, sid: String?) {
         guard let url = response.url else { throw BiliError.malformed }
         let fields = response.allHeaderFields.reduce(into: [String: String]()) { result, field in
             result[String(describing: field.key)] = String(describing: field.value)
@@ -24,10 +34,11 @@ struct Login: Codable {
         guard let session = cookies.first(where: { $0.name == "SESSDATA" })?.value, !session.isEmpty else {
             throw BiliError.login
         }
-        guard let csrf = cookies.first(where: { $0.name == "bili_jct" })?.value, !csrf.isEmpty else {
-            throw BiliError.renewLogin
+        guard let csrf = cookies.first(where: { $0.name == "bili_jct" })?.value, !csrf.isEmpty,
+              let check = cookies.first(where: { $0.name == "DedeUserID__ckMd5" })?.value, !check.isEmpty else {
+            throw BiliError.response("登录校验信息不完整，请刷新二维码后重试。")
         }
-        return (session, csrf)
+        return (session, csrf, check, cookies.first { $0.name == "sid" }?.value)
     }
 
     private static var query: [String: Any] {

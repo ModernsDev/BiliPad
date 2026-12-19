@@ -9,6 +9,8 @@ struct VideoActions: View {
     @State private var busy = false
     @State private var loadIssue: String?
     @State private var message: String?
+    @State private var showOfficial = false
+    @Environment(\.openURL) private var openURL
     @State private var renewing = false
     @State private var showCoins = false
     @State private var showTriple = false
@@ -39,7 +41,8 @@ struct VideoActions: View {
         .sheet(isPresented: $renewing, onDismiss: { Task { await refresh() } }) {
             AccountView(renewing: true)
         }
-        .alert("视频互动", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+        .alert("视频互动", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil; showOfficial = false } })) {
+            if showOfficial { Button("在 B 站查看") { openURL(info.video.link) } }
             Button("好", role: .cancel) {}
         } message: { Text(message ?? "") }
     }
@@ -199,15 +202,19 @@ struct VideoActions: View {
                 if case .favorite = action { library.folderRevision += 1 }
                 if case .triple = action, updated.favorited { library.folderRevision += 1 }
                 if case .triple = action, !updated.complete {
-                    let missing = [updated.liked ? nil : "点赞", updated.coins > 0 ? nil : "投币", updated.favorited ? nil : "收藏"]
-                    message = "三连未完成。\(missing.compactMap { $0 }.joined(separator: "、"))失败。"
+                    message = "B 站尚未确认\(updated.missing.joined(separator: "、"))。请核对状态，避免重复投币。"
                 }
             } catch BiliError.renewLogin {
                 renewing = true
             } catch {
-                message = error is URLError ? "未收到确认，已尝试刷新互动状态。请先核对结果，避免重复投币。" : error.localizedDescription
                 busy = false
                 await refresh()
+                if case .triple = action, relation?.complete == true {
+                    library.folderRevision += 1
+                    return
+                }
+                if case BiliError.interactionDenied = error { showOfficial = true }
+                message = error is URLError ? "未收到确认，已尝试刷新互动状态。请先核对结果，避免重复投币。" : error.localizedDescription
             }
         }
     }

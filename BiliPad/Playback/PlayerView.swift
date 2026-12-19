@@ -6,6 +6,13 @@ struct PlayerView: View {
     @Binding var fullscreen: Bool
     let retry: () -> Void
     @AppStorage("showDanmaku") private var showDanmaku = false
+    @Environment(Library.self) private var library
+    @AppStorage("subtitleLanguage") private var subtitleLanguage = ""
+    @State private var tracks: [SubtitleTrack] = []
+    @State private var lines: Subtitles?
+    @State private var subtitleError: String?
+    @State private var subtitleRetry = 0
+    @State private var subtitleLoading = false
     @State private var bullets: [Bullet] = []
     @State private var bulletError: String?
     @State private var bulletRetry = 0
@@ -25,7 +32,7 @@ struct PlayerView: View {
                 Artwork(url: poster, pixels: 960) { Color.black }.opacity(0.5)
             }
             if showDanmaku && !bullets.isEmpty && playback.hasFrame {
-                Danmaku(playback: playback, bullets: bullets)
+                Danmaku(playback: playback, bullets: bullets, hasSubtitles: lines != nil)
             }
             GeometryReader { proxy in
                 Color.clear.contentShape(Rectangle())
@@ -53,6 +60,9 @@ struct PlayerView: View {
             } else if playback.waiting {
                 ProgressView().tint(.white)
             }
+            if let lines, playback.hasFrame, playback.issue == nil {
+                SubtitleOverlay(lines: lines, playback: playback, bottom: subtitleBottom)
+            }
             if let jumpHint {
                 Text(jumpHint > 0 ? "快进 10 秒" : "后退 10 秒")
                     .font(.subheadline.bold()).padding(10).background(.black.opacity(0.6), in: Capsule())
@@ -78,6 +88,8 @@ struct PlayerView: View {
         }
         .onChange(of: fullscreen) { visible = true; scheduleHide() }
         .onDisappear { hideTask?.cancel(); hintTask?.cancel() }
+        .task(id: subtitleRequest) { await loadTracks() }
+        .task(id: currentTrack) { await loadSubtitles() }
         .task(id: bulletRequest) {
             guard let request = bulletRequest else {
                 bullets = []
@@ -148,6 +160,98 @@ struct PlayerView: View {
             } else {
                 Text(bullets.isEmpty ? "本段暂无弹幕" : "本段 \(bullets.count) 条弹幕")
             }
+        }
+    }
+
+    private var currentTrack: SubtitleTrack? {
+        tracks.first { $0.id == subtitleLanguage }
+    }
+
+    private var subtitleBottom: CGFloat {
+        let controls = visible || playback.ended || voiceOver
+        let bottom: CGFloat = controls ? 76 : 14
+        return bottom + (fullscreen ? 22 : 0) + (controls && showDanmaku ? 22 : 0) + (playback.skipNotice != nil ? 48 : 0)
+    }
+
+    private var subtitleMenu: some View {
+        Menu {
+            Button {
+                subtitleLanguage = ""
+                if !tracks.isEmpty { subtitleError = nil }
+                scheduleHide()
+            } label: {
+                if currentTrack == nil { Label("关闭字幕", systemImage: "checkmark") }
+                else { Text("关闭字幕") }
+            }
+            if let subtitleError {
+                Text(subtitleError)
+                Button("重新加载字幕", systemImage: "arrow.clockwise") { subtitleRetry += 1; scheduleHide() }
+            } else if tracks.isEmpty {
+                Text(subtitleLoading ? "正在读取字幕…" : "本集暂无字幕")
+            }
+            ForEach(tracks) { track in
+                Button {
+                    subtitleLanguage = track.id
+                    scheduleHide()
+                } label: {
+                    if track == currentTrack { Label(track.title, systemImage: "checkmark") }
+                    else { Text(track.title) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: subtitleError != nil ? "exclamationmark.triangle" : lines != nil ? "captions.bubble.fill" : "captions.bubble")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(subtitleError != nil ? .orange : .white)
+                Text("字幕")
+            }
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("字幕")
+        .accessibilityValue(subtitleError != nil ? "加载失败" : currentTrack?.title ?? (tracks.isEmpty && !subtitleLoading ? "本集暂无字幕" : "关闭"))
+    }
+
+    private struct SubtitleRequest: Equatable {
+        let aid: Int
+        let cid: Int
+        let retry: Int
+    }
+
+    private var subtitleRequest: SubtitleRequest? {
+        guard let aid = playback.info?.aid, let cid = playback.part?.id else { return nil }
+        return SubtitleRequest(aid: aid, cid: cid, retry: subtitleRetry)
+    }
+
+    private func loadTracks() async {
+        tracks = []
+        lines = nil
+        subtitleError = nil
+        guard let key = subtitleRequest else { subtitleLoading = false; return }
+        subtitleLoading = true
+        do {
+            let values = try await library.client.subtitleTracks(aid: key.aid, cid: key.cid)
+            try Task.checkCancellation()
+            tracks = values
+        } catch {
+            if Task.isCancelled { return }
+            subtitleError = error.localizedDescription
+        }
+        subtitleLoading = false
+    }
+
+    private func loadSubtitles() async {
+        lines = nil
+        guard let track = currentTrack else { return }
+        subtitleError = nil
+        do {
+            let result = try await library.client.subtitles(track)
+            try Task.checkCancellation()
+            lines = result
+        } catch {
+            if Task.isCancelled { return }
+            subtitleError = error.localizedDescription
+            visible = true
+            scheduleHide()
         }
     }
 
@@ -262,6 +366,7 @@ struct PlayerView: View {
                             .monospacedDigit().font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.75)
                         Spacer(minLength: 0)
                         danmakuButton
+                        subtitleMenu
                         qualityMenu
                         Menu {
                             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in

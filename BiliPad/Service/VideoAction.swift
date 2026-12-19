@@ -15,23 +15,8 @@ struct VideoRelation: Equatable {
         favorited = favorite
     }
 
-    mutating func apply(_ action: VideoAction, response: JSON) throws {
-        switch action {
-        case .like(let value): liked = value
-        case .coin(let count): coins += count
-        case .favorite(_, let remaining): favorited = remaining
-        case .triple:
-            guard let like = response["like"].flag, let coin = response["coin"].flag,
-                  let fav = response["fav"].flag else { throw BiliError.malformed }
-            if coin {
-                guard let count = Int(response["multiply"].string), (1...2).contains(count) else {
-                    throw BiliError.malformed
-                }
-                coins = min(2, coins + count)
-            }
-            liked = liked || like
-            favorited = favorited || fav
-        }
+    var missing: [String] {
+        [liked ? nil : "点赞", coins > 0 ? nil : "投币", favorited ? nil : "收藏"].compactMap { $0 }
     }
 }
 

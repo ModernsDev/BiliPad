@@ -8,6 +8,7 @@ enum BiliError: LocalizedError {
     case login
     case expiredQR
     case renewLogin
+    case interactionDenied(Int)
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +18,8 @@ enum BiliError: LocalizedError {
         case .malformed: "无法读取哔哩哔哩返回的数据。"
         case .restricted: "此视频当前没有可用的音视频流。"
         case .login: "请重新扫码登录。"
+        case .interactionDenied(let code):
+            "B 站未通过本次互动校验（\(code)）。请前往 B 站核对视频状态及账号提示，应用不会自动重投。"
         case .renewLogin: "请重新扫码以开启点赞、投币和收藏。"
         case .expiredQR: "二维码已过期，请刷新。"
         }

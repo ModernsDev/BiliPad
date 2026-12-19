@@ -67,6 +67,7 @@ struct BulletLayout {
 struct Danmaku: View {
     let playback: Playback
     let bullets: [Bullet]
+    let hasSubtitles: Bool
 
     var body: some View {
         GeometryReader { proxy in
@@ -81,7 +82,7 @@ struct Danmaku: View {
                         let age = time - line.bullet.time
                         guard age >= 0 && age < line.duration else { continue }
                         let x = line.lane < 0 ? (size.width - line.width) / 2 : size.width - age * layout.speed
-                        let y = line.lane == -2 ? size.height * 0.75 : 8 + CGFloat(line.lane + 1) * layout.lineHeight
+                        let y = line.lane == -2 ? size.height * (hasSubtitles ? 0.54 : 0.75) : 8 + CGFloat(line.lane + 1) * layout.lineHeight
                         let value = line.bullet.rgb
                         let tint = Color(red: Double(value >> 16 & 255) / 255,
                                          green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
